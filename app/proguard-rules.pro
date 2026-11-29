@@ -18,3 +18,17 @@
 
 -keep class org.love2d.android.GameActivity { *; }
 -keep class org.libsdl.app.** { *; }
+
+# balatro-royale: JavaSteam finds handlers, callbacks and protobuf messages by
+# reflection, so R8 must not rename or strip them.
+-keep class in.dragonbra.javasteam.** { *; }
+-keep class com.google.protobuf.** { *; }
+-keep class org.bouncycastle.** { *; }
+-keep class com.github.luben.zstd.** { *; }
+-keep class org.tukaani.xz.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn org.slf4j.**
+-dontwarn javax.annotation.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-keep class dev.balatroroyale.BalatroActivity { *; }

@@ -1,0 +1,930 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Kyle J Gold and the Balatro Royale contributors
+
+package dev.balatroroyale
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.text.format.DateUtils
+import android.util.Log
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import dev.balatroroyale.Ui.dp
+import dev.balatroroyale.Ui.primaryButton
+import dev.balatroroyale.Ui.row
+import dev.balatroroyale.Ui.secondaryButton
+import dev.balatroroyale.Ui.section
+import dev.balatroroyale.Ui.text
+import dev.balatroroyale.steam.CloudSaves
+import dev.balatroroyale.steam.SteamDownload
+import dev.balatroroyale.steam.SteamSession
+import dev.balatroroyale.steam.SyncStatus
+import dev.balatroroyale.steam.TokenStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The launcher (main process; the game runs in ":game"). Home shows Play and
+ * the tools: Steam Cloud, the installed game, saves, settings. Other screens
+ * (download, sign-in, sync, confirmations) replace home and Back returns to it.
+ *
+ * The class keeps its old name: home-screen shortcuts point at it.
+ */
+class SetupActivity : ComponentActivity() {
+    private val tag = "BalatroSteam"
+    private lateinit var content: FrameLayout
+    private lateinit var swirl: SwirlView
+    private var job: Job? = null
+    private var onHome = false
+    private val prefs by lazy { getSharedPreferences("setup", MODE_PRIVATE) }
+    private val tokens by lazy { TokenStore(this) }
+    private val settings by lazy { Settings(this) }
+
+    /** Set while a confirm press is turning touch mode off; see dispatchKeyEvent. */
+    private var confirmDownInTouchMode = false
+
+    private val pickGame = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) installFromFile(uri) else showHome()
+    }
+    private val pickRestore = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) restoreSaves(uri) else showHome()
+    }
+    private val pickMod = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) installMod(uri) else showHome()
+    }
+    private val pickBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
+        if (uri != null) backupSaves(uri) else showHome()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // The manifest's short "Royale" is for the icon grid; the app switcher gets the full name.
+        @Suppress("DEPRECATION")
+        setTaskDescription(android.app.ActivityManager.TaskDescription("Balatro Royale"))
+        swirl = SwirlView(this, Themes.get(settings.theme), 30, settings.movingBackground)
+        Themes.applyToSplash(this, settings.theme)
+        lifecycleScope.launch(Dispatchers.IO) { Housekeeping.run(this@SetupActivity) }
+        content = FrameLayout(this)
+        setContentView(FrameLayout(this).apply {
+            addView(swirl)
+            addView(content)
+        })
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (onHome) finish() else { job?.cancel(); showHome() }
+            }
+        })
+
+        fromGame = intent.getBooleanExtra(EXTRA_FROM_GAME, false)
+        when {
+            // Icon tapped while the game runs: bring it back. Pulling saves
+            // now would write under the live game. (Just after a quit the old
+            // game process may still be dying, hence fromGame.)
+            gameRunning() -> startGame(null)
+            !fromGame && settings.startDirectly && Game.isInstalled(this) -> play()
+            else -> showHome()
+        }
+    }
+
+    /**
+     * A pad's A and B work like Select and Back. Android maps them only
+     * through a pad's key layout, which not every handheld ships. And the
+     * first press in touch mode only leaves touch mode; a confirm press there
+     * clicks the focused control too, so it never takes two presses.
+     */
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val code = when (e.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A -> KeyEvent.KEYCODE_DPAD_CENTER
+            KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BACK
+            else -> e.keyCode
+        }
+        val event = if (code == e.keyCode) e else KeyEvent(
+            e.downTime, e.eventTime, e.action, code, e.repeatCount,
+            e.metaState, e.deviceId, e.scanCode, e.flags, e.source,
+        )
+        val confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+        if (confirm && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && window.decorView.isInTouchMode) {
+            confirmDownInTouchMode = true
+        } else if (confirm && e.action == KeyEvent.ACTION_UP && confirmDownInTouchMode) {
+            confirmDownInTouchMode = false
+            currentFocus?.performClick()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // --- home -------------------------------------------------------------------
+
+    private fun showHome() {
+        job = null
+        val installed = Game.isInstalled(this)
+        val linked = tokens.load()
+
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(16), dp(16), dp(16))
+            val icon = if (resources.configuration.screenHeightDp < 420) 72 else 112
+            addView(ImageView(context).apply { setImageResource(applicationInfo.icon) }, LinearLayout.LayoutParams(dp(icon), dp(icon)))
+            addView(text("Balatro Royale", 30f, bold = true), lp(top = 8))
+            // Game version and Steam account on their own lines: a long account name would wrap mid-line.
+            addView(text(homeStatus(installed, linked?.accountName), 14f, Ui.TEXT_DIM).apply { setLineSpacing(0f, 1.15f) }, lp(top = 4))
+        }
+        val primary: View
+        if (installed) {
+            primary = primaryButton(if (gameRunning()) "Resume" else "Play") { play() }
+            left.addView(primary, lp(match = true, top = 24))
+        } else {
+            primary = primaryButton("Download from Steam") {
+                if (tokens.isLinked()) downloadFromSteam() else showQrSignIn(then = ::downloadFromSteam)
+            }
+            left.addView(primary, lp(match = true, top = 24))
+            left.addView(text("Needs a Steam account that owns Balatro. About 55 MB.", 13f, Ui.TEXT_FAINT), lp(top = 6))
+            left.addView(secondaryButton("Choose a file on this device") { pickGame.launch(arrayOf("*/*")) }, lp(match = true, top = 12))
+            left.addView(text("Balatro.exe, a zip of Balatro.app, or Balatro.love.", 13f, Ui.TEXT_FAINT), lp(top = 6))
+        }
+        Updater.available(this)?.let { r ->
+            left.addView(secondaryButton("Update to ${r.version}", Ui.GOLD) { showUpdate(r) }, lp(match = true, top = 12))
+        }
+        left.addView(secondaryButton("Exit", Ui.TEXT_DIM) { finishAndRemoveTask() }, lp(width = dp(140), top = 16))
+
+        val tools = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(16), dp(24), dp(16))
+            addView(cloudSection(linked?.accountName), lp(match = true))
+            if (installed) addView(gameSection(linked != null), lp(match = true, top = 12))
+            addView(savesSection(), lp(match = true, top = 12))
+            addView(settingsSection(), lp(match = true, top = 12))
+            if (hasSecondScreen()) addView(secondScreenSection(), lp(match = true, top = 12))
+            addView(modsSection(), lp(match = true, top = 12))
+            addView(aboutSection(), lp(match = true, top = 12))
+            addView(text("App version ${appVersion()} · plays your own copy of Balatro; contains no game data.", 12f, Ui.TEXT_FAINT), lp(match = true, top = 12))
+        }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // Scrolls too: short landscape phones can't fit icon, title and buttons.
+            addView(ScrollView(context).apply { isFillViewport = true; addView(left) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.42f))
+            addView(ScrollView(context).apply { isFillViewport = true; addView(tools) },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.58f))
+        }
+        show(page, home = true, focus = primary)
+        Updater.takeError(this)?.let { notice("Update didn't install", it) }
+        if (Updater.due(this)) lifecycleScope.launch {
+            val found = runCatching { Updater.check(this@SetupActivity) }
+                .onFailure { Log.i(tag, "update check: ${it.message}") }.getOrNull()
+            if (found != null && onHome) showHome()
+        }
+    }
+
+    private fun appVersion(): String =
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+
+    private fun homeStatus(installed: Boolean, account: String?): String {
+        val game = if (installed) GameInstaller.installedVersion(this)?.let { "Game version $it" } ?: "Game installed" else "Game not installed"
+        return if (account != null) "$game\nSteam: $account" else game
+    }
+
+    private fun cloudSection(account: String?) = section("Steam Cloud", Ui.BLUE).apply {
+        if (account == null) {
+            addView(row("Sign in with Steam", "Keep runs and unlocks in sync with your PC and other devices.") {
+                prefs.edit().putBoolean(KEY_CLOUD_ASKED, true).apply()
+                showQrSignIn(then = ::showHome)
+            }.first)
+            return@apply
+        }
+        val last = SyncStatus.lastOk(this@SetupActivity)
+        val detail = SyncStatus.lastError(this@SetupActivity)?.let { "Last sync failed: $it" }
+            ?: when {
+                last <= 0 -> "Not synced yet"
+                System.currentTimeMillis() - last < DateUtils.MINUTE_IN_MILLIS -> "Synced just now"
+                else -> "Last synced " + DateUtils.getRelativeTimeSpanString(last)
+            }
+        addView(row("Sync now", Mods.cloudNote(this@SetupActivity) ?: detail) { syncNow() }.first)
+        addView(row("Sync history", "Every upload and download, file by file, with what this device and the cloud had.") {
+            showSyncHistory()
+        }.first)
+        val conflicts = SyncStatus.conflicts(this@SetupActivity)
+        if (conflicts > 0) addView(row(
+            "$conflicts conflicting save${if (conflicts == 1) "" else "s"} kept",
+            "When this device and the cloud both changed, the older copy was kept in the app's backups.",
+            value = "Dismiss",
+        ) { SyncStatus.clearConflicts(this@SetupActivity); showHome() }.first)
+        addView(row("Sign out of $account", "Saves stay on this device.", titleColor = Ui.TEXT) {
+            confirm("Sign out of Steam?", "Saves stay on this device. Cloud sync stops until you sign in again.", "Sign out") {
+                tokens.clear()
+                lifecycleScope.launch { SteamSession.disconnect() }
+                showHome()
+            }
+        }.first)
+    }
+
+    private fun showSyncHistory() = task("Sync history") {
+        val lines = dev.balatroroyale.steam.SyncLog.latest(this@SetupActivity, 120)
+        addView(text("Newest first. \"device\", \"base\" and \"cloud\" are short fingerprints of each file: " +
+            "what's on this device, what it last synced, and what Steam Cloud had. Matching fingerprints mean identical files.",
+            14f, Ui.TEXT_DIM, center = false), lp(width = readWidth(), top = 8))
+        addView(text(if (lines.isEmpty()) "Nothing synced yet." else lines.joinToString("\n"), 12f, Ui.TEXT, center = false).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }, lp(width = readWidth(), top = 12))
+        addView(primaryButton("Back") { showHome() }, lp(width = dp(240), top = 20))
+    }
+
+    private fun gameSection(linked: Boolean) = section("Game", Ui.GOLD).apply {
+        if (linked) addView(row("Repair from Steam", "Download a fresh copy of the game. Saves are kept.") {
+            downloadFromSteam()
+        }.first)
+        addView(row("Reinstall from a file", "Balatro.exe, a zip of Balatro.app, or Balatro.love.") {
+            pickGame.launch(arrayOf("*/*"))
+        }.first)
+        addView(row("Re-apply Android fixes", "Rebuilds the app's patch in the installed game.") { repatch() }.first)
+        addView(row("Delete game files", "Removes the installed game. Saves are kept.", titleColor = Ui.RED) {
+            confirm("Delete the game files?", "Your saves stay. You can download or install the game again from here.", "Delete") {
+                busy("Deleting…")
+                lifecycleScope.launch { GameInstaller.uninstall(this@SetupActivity); showHome() }
+            }
+        }.first)
+    }
+
+    private fun savesSection() = section("Saves", Ui.GREEN).apply {
+        val has = SaveTools.hasSaves(this@SetupActivity)
+        if (has) addView(row("Back up saves to a file", "A zip of every profile and your settings.") {
+            pickBackup.launch(SaveTools.suggestedName())
+        }.first)
+        addView(row("Restore saves from a file", "A backup from here, or a zip of %AppData%\\Balatro from a PC.") {
+            pickRestore.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+        }.first)
+        if (has) addView(row("Delete saves on this device", deleteDetail(), titleColor = Ui.RED) {
+            confirm("Delete the saves on this device?", deleteDetail() + " A copy is kept in the app's backups.", "Delete saves") {
+                busy("Deleting…")
+                lifecycleScope.launch { SaveTools.deleteLocal(this@SetupActivity); showHome() }
+            }
+        }.first)
+    }
+
+    private fun deleteDetail() =
+        if (tokens.isLinked()) "Steam Cloud keeps its copy; it comes back at the next sync."
+        else "They are not in Steam Cloud, so this cannot be undone from here."
+
+    private fun settingsSection() = section("Settings", Ui.RED).apply {
+        toggle("Open the game straight away", "Skip this screen on launch. Quitting the game still brings you here.",
+            { settings.startDirectly }, { settings.startDirectly = it })
+        toggle("Skip the intro", "Go straight to the title menu.", { settings.skipIntro }, { settings.skipIntro = it })
+        toggle("B opens the pause menu", "During a run, B opens Options when no cards are selected and no menu is open.",
+            { settings.bPausesGame }, { settings.bPausesGame = it })
+        toggle("Sync messages in game", "Notes at startup and when you sync by hand. Automatic saves to the cloud stay quiet.",
+            { settings.syncToasts }, { settings.syncToasts = it })
+        toggle("Limit to 60 Hz", "Runs the screen at 60 Hz to save battery. Off: the display's highest rate.",
+            { settings.cap60 }, { settings.cap60 = it })
+        cycle("Theme", "Colours here and on the second screen. OLED black: true black, for OLED screens.",
+            Themes.ALL.map { it.name }, { settings.theme }, {
+                settings.theme = it
+                Themes.applyToSplash(this@SetupActivity, it)
+                swirl.theme = Themes.get(it)
+            })
+        toggle("Moving background", "The swirl turns slowly. On the second screen it moves only a few times a second and stops while the screen is dimmed. Off: it stays still.",
+            { settings.movingBackground }, {
+                settings.movingBackground = it
+                swirl.animate = it
+            })
+    }
+
+    private fun secondScreenSection() = section("Second screen", Ui.GOLD).apply {
+        toggle("Run info on the second screen",
+            "Blind, score, hand levels and your jokers' effects, plus pause, sync, speed and quit buttons.",
+            { settings.companion }, { settings.companion = it })
+        cycle("Text size", "Size of everything on the second screen.",
+            Settings.PANEL_SIZES.map { it.first }, { settings.panelSize }, { settings.panelSize = it })
+        cycle("Accent colour", "Section markers, the title and your most played hand. Mixed: each section its own colour.",
+            Settings.PANEL_ACCENTS.map { it.first }, { settings.panelAccent }, { settings.panelAccent = it })
+        cycle("Poker hands", "Full: levels, times played, chips and mult. Compact: no chips and mult, so card descriptions get most of the width. Off: cards get the whole screen.",
+            Settings.PANEL_HANDS, { settings.panelHands }, { settings.panelHands = it })
+        toggle("Card descriptions", "What each joker and consumable does. Off: names only, so more fit.",
+            { settings.panelDescriptions }, { settings.panelDescriptions = it })
+        toggle("Dim when idle", "Darkens the second screen after a minute with nothing new. A tap or any change in the game wakes it.",
+            { settings.panelDim }, { settings.panelDim = it })
+        toggle("CRT look", "Scanlines and darker corners, as strong as the game's own CRT setting.",
+            { settings.panelCrt }, { settings.panelCrt = it })
+        addView(text("Changes apply the next time the game starts. This section only appears when a second display is connected; on a phone with one screen the game plays as usual, in landscape, without the panel.", 13f, Ui.TEXT_FAINT, center = false).apply {
+            setPadding(dp(14), dp(4), dp(14), dp(8))
+        })
+    }
+
+    private fun aboutSection() = section("About", Ui.GREEN).apply {
+        addView(row("Licences and credits", "Balatro Royale is free software under the GNU GPL. The projects it's built on, and their licences.") {
+            showCredits()
+        }.first)
+        addView(row("Source code", SOURCE_URL.removePrefix("https://")) { openLink(SOURCE_URL) }.first)
+        val update = Updater.available(this@SetupActivity)
+        if (update != null) addView(row("Update to ${update.version}", "You have ${appVersion()}. See what's new and install it.",
+            titleColor = Ui.GOLD) { showUpdate(update) }.first)
+        else addView(row("Check for updates", lastChecked()) { checkForUpdates() }.first)
+        toggle("Check for updates automatically", "Once a day, from the project's GitHub releases. Nothing installs without asking you.",
+            { Updater.isAuto(this@SetupActivity) }, { Updater.setAuto(this@SetupActivity, it) })
+    }
+
+    private fun lastChecked(): String {
+        val t = Updater.lastCheck(this)
+        return "You have ${appVersion()}. " + if (t <= 0) "Not checked yet." else "Last checked " + DateUtils.getRelativeTimeSpanString(t) + "."
+    }
+
+    private fun checkForUpdates() {
+        busy("Checking for updates…")
+        job = lifecycleScope.launch {
+            try {
+                val r = Updater.check(this@SetupActivity)
+                if (r != null) showUpdate(r) else notice("You're up to date", "Balatro Royale ${appVersion()} is the latest version.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice("Couldn't check for updates", e.message ?: "No connection to GitHub.")
+            }
+        }
+    }
+
+    private fun showUpdate(r: Updater.Release): Unit = task("Balatro Royale ${r.version}") {
+        val size = if (r.apkSize > 0) " · " + android.text.format.Formatter.formatShortFileSize(context, r.apkSize) else ""
+        addView(text("You have ${appVersion()}$size", 14f, Ui.TEXT_DIM), lp(top = 4))
+        if (r.notes.isNotBlank()) addView(text(Legal.plain(r.notes), 14f, Ui.TEXT, center = false).apply {
+            setTextIsSelectable(true)
+        }, lp(width = readWidth(), top = 12))
+        addView(text("Your saves, game files and settings stay as they are.", 13f, Ui.TEXT_FAINT), lp(top = 12))
+        addView(primaryButton("Download and install") { downloadUpdate(r) }, lp(width = dp(320), top = 16))
+        addView(secondaryButton("Later") { showHome() }, lp(width = dp(320), top = 12))
+    }
+
+    private fun downloadUpdate(r: Updater.Release) {
+        if (gameRunning()) {
+            notice("Quit the game first", "Updating replaces the app, so the game has to be closed. Quit it from the pause menu, then try again.")
+            return
+        }
+        lateinit var bar: ProgressBar
+        lateinit var status: TextView
+        task("Downloading ${r.version}") {
+            bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
+            addView(bar, lp(width = dp(360), top = 16))
+            status = text("Starting…", 14f, Ui.TEXT_DIM)
+            addView(status, lp(top = 8))
+            addView(secondaryButton("Cancel") { job?.cancel(); showHome() }, lp(width = dp(240), top = 16))
+        }
+        job?.cancel()
+        job = lifecycleScope.launch {
+            try {
+                val apk = Updater.download(this@SetupActivity, r) { done, total ->
+                    runOnUiThread {
+                        if (total > 0) bar.progress = (done * 1000 / total).toInt()
+                        status.text = android.text.format.Formatter.formatShortFileSize(this@SetupActivity, done) +
+                            if (total > 0) " of " + android.text.format.Formatter.formatShortFileSize(this@SetupActivity, total) else ""
+                    }
+                }
+                installUpdate(r, apk)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "update download failed", e)
+                notice("Download failed", e.message ?: "No connection to GitHub.")
+            }
+        }
+    }
+
+    private fun installUpdate(r: Updater.Release, apk: java.io.File) {
+        if (!Updater.canInstall(this)) {
+            task("Allow updates") {
+                addView(text("Android asks you, once, to let this app install its updates. In the settings that open, " +
+                    "turn on \"Allow from this source\" for Royale, come back, and press Install.", 16f, Ui.TEXT_DIM), lp(width = dp(520), top = 8))
+                addView(primaryButton("Open settings") {
+                    runCatching {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    }
+                }, lp(width = dp(320), top = 20))
+                addView(secondaryButton("Install") { installUpdate(r, apk) }, lp(width = dp(320), top = 12))
+                addView(secondaryButton("Later") { showHome() }, lp(width = dp(320), top = 12))
+            }
+            return
+        }
+        busy("Installing ${r.version}…")
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { Updater.install(this@SetupActivity, apk) }
+                // Android shows its own confirmation; the app restarts on the new version.
+                task("Installing ${r.version}") {
+                    addView(text("Confirm in Android's installer. Balatro Royale closes while it updates; open it again afterwards.",
+                        16f, Ui.TEXT_DIM), lp(width = dp(520), top = 8))
+                    addView(secondaryButton("Back") { showHome() }, lp(width = dp(240), top = 20))
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "update install failed", e)
+                notice("Update didn't install", e.message ?: "Android's installer refused it.")
+            }
+        }
+    }
+
+    /** Width for long text: 720dp, or the screen less its margins on small screens. */
+    private fun readWidth() = minOf(dp(720), resources.displayMetrics.widthPixels - dp(64))
+
+    private fun openLink(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { notice("No browser", url) }
+    }
+
+    private fun legal(name: String): String =
+        runCatching { assets.open("legal/$name").bufferedReader().use { it.readText() } }.getOrDefault("")
+
+    private fun showCredits(): Unit = task("Licences and credits") {
+        addView(text(Legal.plain(legal("NOTICE.md")), 14f, Ui.TEXT, center = false).apply {
+            setTextIsSelectable(true)
+        }, lp(width = readWidth(), top = 8))
+        addView(text("Licence texts", 18f, bold = true), lp(top = 20))
+        val files = listOf("LICENSE") + assets.list("legal/licenses").orEmpty().sorted().map { "licenses/$it" }
+        val list = section("", Ui.GREEN)
+        files.forEach { f ->
+            val name = if (f == "LICENSE") "Balatro Royale: GNU GPL version 3" else Legal.title(f)
+            list.addView(row(name, "") { showLicence(name, f) }.first)
+        }
+        addView(list, lp(width = readWidth(), top = 8))
+        addView(primaryButton("Back") { showHome() }, lp(width = dp(240), top = 20))
+    }
+
+    private fun showLicence(name: String, file: String): Unit = task(name) {
+        addView(text(legal(file), 12f, Ui.TEXT, center = false).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextIsSelectable(true)
+        }, lp(width = readWidth(), top = 12))
+        addView(primaryButton("Back") { showCredits() }, lp(width = dp(240), top = 20))
+    }
+
+    /** A row whose value steps through [options] on each press. */
+    private fun LinearLayout.cycle(title: String, detail: String, options: List<String>, get: () -> Int, set: (Int) -> Unit) {
+        lateinit var value: TextView
+        val (r, v) = row(title, detail, value = options[get().coerceIn(options.indices)]) {
+            set((get().coerceIn(options.indices) + 1) % options.size)
+            value.text = options[get()]
+        }
+        value = v
+        v.setTextColor(Ui.GOLD)
+        addView(r)
+    }
+
+    private fun hasSecondScreen() = getSystemService(android.hardware.display.DisplayManager::class.java)
+        .getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
+        .any { it.displayId != android.view.Display.DEFAULT_DISPLAY }
+
+    private fun LinearLayout.toggle(title: String, detail: String, get: () -> Boolean, set: (Boolean) -> Unit) {
+        lateinit var value: TextView
+        val (r, v) = row(title, detail, value = Ui.onOff(get())) {
+            set(!get())
+            value.text = Ui.onOff(get())
+            value.setTextColor(if (get()) Ui.GOLD else Ui.TEXT_DIM)
+        }
+        value = v
+        v.setTextColor(if (get()) Ui.GOLD else Ui.TEXT_DIM)
+        addView(r)
+    }
+
+    private fun modsSection() = section("Mods", Ui.BLUE).apply {
+        if (!Mods.supported) {
+            addView(row("Not on this device", "Mods need a 64-bit Android device.", value = null, onClick = null).first)
+            return@apply
+        }
+        addView(row("Load mods", "Starts Lovely, the standard Balatro mod loader, with the game. Off: the game runs as it came.",
+            value = Ui.onOff(settings.mods)) { if (settings.mods) turnModsOff() else turnModsOn() }
+            .also { it.second.setTextColor(if (settings.mods) Ui.GOLD else Ui.TEXT_DIM) }.first)
+        if (tokens.isLinked()) addView(row("Steam Cloud with mods", "Whether saves sync while mods are on. Press to see what each choice risks.",
+            value = CLOUD_CHOICES[settings.modsCloud.let { if (it < 0) Mods.CLOUD_PAUSE else it }]) {
+            chooseModsCloud { showHome() }
+        }.also { it.second.setTextColor(Ui.GOLD) }.first)
+        addView(row("Add a mod from a zip", "Most mods start with Steamodded: download its zip, then add it here.") {
+            pickMod.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+        }.first)
+        addView(row("Get Steamodded", "Opens its releases page on GitHub. Steamodded and other mods are separate projects, not part of this app.") {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(STEAMODDED_RELEASES))) }
+                .onFailure { notice("No browser", "Download it from $STEAMODDED_RELEASES on another device and copy the zip over.") }
+        }.first)
+        for (name in Mods.installed(this@SetupActivity)) {
+            addView(row(name, "Installed. Press to remove.", value = null) {
+                confirm("Remove $name?", "Deletes this mod's folder. Saves are kept.", "Remove") {
+                    runCatching { Mods.remove(this@SetupActivity, name) }
+                    showHome()
+                }
+            }.first)
+        }
+        addView(text("Back up your saves before using mods: mods can change them. Start a new run after adding Steamodded; a run begun without it can crash when continued. Mods live in the game's Mods folder, as on a PC, and changes apply the next time the game starts. Mod folders are not synced to Steam Cloud or included in save backups.", 13f, Ui.TEXT_FAINT, center = false).apply {
+            setPadding(dp(14), dp(4), dp(14), dp(8))
+        })
+    }
+
+    private fun turnModsOn() {
+        fun enable() {
+            busy("Turning mods on…")
+            lifecycleScope.launch {
+                // A copy of the saves as they are, to go back to when mods are turned off.
+                runCatching { withContext(Dispatchers.IO) { Mods.takeSnapshot(this@SetupActivity) } }
+                    .onFailure { Log.w(tag, "couldn't keep a copy of the saves before mods", it) }
+                settings.mods = true
+                showHome()
+            }
+        }
+        if (tokens.isLinked()) chooseModsCloud { enable() } else enable()
+    }
+
+    /** Asks what Steam Cloud should do while mods are on, with each choice's risks. */
+    private fun chooseModsCloud(then: () -> Unit) = task("Steam Cloud while mods are on") {
+        addView(text("Mods can't get your account blocked: Balatro has no anti-cheat, and Steam Cloud only stores your save files. " +
+            "What matters is whether modded saves should reach your other devices. Steamodded adds its own data to a profile " +
+            "as soon as the game opens with it, before you play anything.", 15f, Ui.TEXT_DIM, center = false), lp(width = dp(560), top = 8))
+        val current = settings.modsCloud
+        fun option(mode: Int, title: String, body: String) {
+            val mark = if (mode == current) "✓  " else ""
+            addView(secondaryButton(mark + title, if (mode == current) Ui.GOLD else Ui.TEXT) {
+                settings.modsCloud = mode
+                then()
+            }, lp(width = dp(560), top = 20))
+            addView(text(body, 14f, Ui.TEXT_DIM, center = false), lp(width = dp(560), top = 6))
+        }
+        option(Mods.CLOUD_PAUSE, "Pause sync while mods are on (recommended)",
+            "Nothing goes to or comes from Steam Cloud while mods are on, so your PC keeps your saves as they were.\n" +
+            "Risks: progress made with mods is only on this device, with no cloud copy if it's lost or reset. " +
+            "Anything you play on another device meanwhile doesn't arrive here until mods are off. " +
+            "When you turn mods off you choose: keep what mods changed (it then syncs) or go back to your saves from before mods.")
+        option(Mods.CLOUD_SKIP_3, "Don't sync profile 3",
+            "Profiles 1 and 2 keep syncing; profile 3 stays on this device while mods are on. Play modded runs in profile 3 " +
+            "(the Profile button on the title screen).\n" +
+            "Risks: the game opens on the last profile you used, and Steamodded changes whichever profile is open, so opening " +
+            "profile 1 or 2 with mods on sends those changes to the cloud. Profile 3 has no cloud copy while mods are on, " +
+            "and starts syncing again (over the cloud's profile 3) once mods are off, unless you go back to your saves from before mods.")
+        option(Mods.CLOUD_SYNC, "Keep syncing everything",
+            "Saves sync as usual, including whatever mods change.\n" +
+            "Risks: a run started with modded jokers, decks or other mod content may crash when you press Continue on a device " +
+            "without the same mods. Modded unlocks and stats appear in your profile everywhere. Best when your PC has the same mods.")
+        addView(secondaryButton("Cancel", Ui.TEXT_DIM) { showHome() }, lp(width = dp(300), top = 24))
+    }
+
+    private fun turnModsOff() {
+        val since = Mods.snapshotTime(this) ?: run { settings.mods = false; showHome(); return }
+        val linked = tokens.isLinked()
+        task("Turn mods off") {
+            addView(text("Your saves from before mods were kept on " +
+                DateUtils.formatDateTime(this@SetupActivity, since, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME) +
+                ". Which saves do you want to play with now?", 15f, Ui.TEXT_DIM, center = false), lp(width = dp(560), top = 8))
+            addView(secondaryButton("Keep my saves as they are") {
+                Mods.dropSnapshot(this@SetupActivity)
+                settings.mods = false
+                showHome()
+            }, lp(width = dp(560), top = 20))
+            addView(text("Everything mods changed stays" + (if (linked) ", and goes to Steam Cloud at the next sync" else "") +
+                ". A run started with mod content may crash when you continue it without mods; start a new run if it does.",
+                14f, Ui.TEXT_DIM, center = false), lp(width = dp(560), top = 6))
+            addView(secondaryButton("Go back to my saves from before mods", Ui.RED) {
+                if (gameRunning()) { notice("Quit the game first", "Close Balatro, then turn mods off again."); return@secondaryButton }
+                busy("Restoring…")
+                lifecycleScope.launch {
+                    runCatching { withContext(Dispatchers.IO) { Mods.restoreSnapshot(this@SetupActivity) } }
+                        .onSuccess { settings.mods = false; notice("Mods off", "Profiles 1 to 3 are back as they were before mods.") }
+                        .onFailure { notice("Couldn't restore", it.message ?: "Your saves were left as they are.") }
+                }
+            }, lp(width = dp(560), top = 20))
+            addView(text("Profiles 1 to 3 go back to how they were then. Everything played since is replaced; " +
+                "a copy of it is kept in the app's backups.", 14f, Ui.TEXT_DIM, center = false), lp(width = dp(560), top = 6))
+            addView(secondaryButton("Cancel: leave mods on", Ui.TEXT_DIM) { showHome() }, lp(width = dp(300), top = 24))
+        }
+    }
+
+    private fun installMod(uri: Uri) {
+        busy("Adding mod…")
+        lifecycleScope.launch {
+            runCatching { withContext(Dispatchers.IO) { Mods.installZip(this@SetupActivity, uri) } }
+                .onSuccess { notice("Mod added", "$it is in the Mods folder." + if (settings.mods) "" else " Turn on Load mods to use it.") }
+                .onFailure { notice("Couldn't add the mod", it.message ?: "That file could not be read.") }
+        }
+    }
+
+    // --- playing ----------------------------------------------------------------
+
+    private fun play() {
+        when {
+            gameRunning() -> startGame(null)
+            tokens.isLinked() -> pullThenLaunch()
+            !prefs.getBoolean(KEY_CLOUD_ASKED, false) -> showCloudOffer()
+            else -> startGame(null)
+        }
+    }
+
+    private fun showCloudOffer() = task("Steam Cloud saves") {
+        addView(text("Sign in to Steam to keep your runs and unlocks in sync with your PC and other devices.", 17f, Ui.TEXT_DIM), lp(width = dp(520), top = 8))
+        addView(primaryButton("Sign in with Steam") {
+            prefs.edit().putBoolean(KEY_CLOUD_ASKED, true).apply()
+            showQrSignIn(then = ::pullThenLaunch)
+        }, lp(width = dp(360), top = 20))
+        addView(secondaryButton("Play without cloud saves") {
+            prefs.edit().putBoolean(KEY_CLOUD_ASKED, true).apply()
+            startGame(null)
+        }, lp(width = dp(360), top = 12))
+    }
+
+    private fun pullThenLaunch() {
+        // Already syncing (a second Play press, or A and its key-up click
+        // both landing): let the running sync finish.
+        if (pulling) return
+        Mods.cloudNote(this)?.let { if (Mods.syncedSlots(this).isEmpty()) return startGame(it) }
+        pulling = true
+        task("Syncing saves…") {
+            addView(ProgressBar(context), lp(top = 12))
+            addView(secondaryButton("Skip") { job?.cancel(); startGame("Cloud sync skipped") }, lp(width = dp(240), top = 20))
+        }
+        job?.cancel()
+        job = lifecycleScope.launch {
+            // Offline or Steam unreachable: play with the saves on the device.
+            // Anything left unsynced is pushed while playing or on pause.
+            // Not runCatching: it would also catch this job's cancellation
+            // (Skip, leaving the screen) and report that as being offline.
+            val result = try {
+                withTimeoutOrNull(PULL_TIMEOUT_MS) {
+                    try {
+                        Result.success(CloudSaves.pull(this@SetupActivity))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+            } finally {
+                pulling = false
+            }
+            val message = when {
+                result == null -> "Steam Cloud timed out; playing local saves"
+                result.isFailure -> {
+                    Log.w(tag, "cloud pull skipped", result.exceptionOrNull())
+                    SyncStatus.recordError(this@SetupActivity, "offline or Steam unreachable")
+                    "Offline; playing local saves"
+                }
+                result.getOrThrow().downloaded > 0 -> "Saves updated from Steam Cloud"
+                else -> "Steam Cloud saves up to date"
+            }
+            SteamSession.disconnect()
+            startGame(message)
+        }
+    }
+
+    private var pulling = false
+
+    private fun startGame(message: String?) {
+        if (isFinishing) return
+        if (gameRunning()) return launchEngine()
+        busy("Starting…")
+        lifecycleScope.launch {
+            runCatching { settings.writeGameConfig(this@SetupActivity, message) }
+                .onFailure { Log.w(tag, "could not write the game config", it) }
+            runCatching { GameInstaller.ensurePatched(this@SetupActivity) }
+                .onFailure { Log.w(tag, "could not patch the game; starting it unpatched", it) }
+            launchEngine()
+        }
+    }
+
+    private fun launchEngine() {
+        startActivity(
+            Intent(this, BalatroActivity::class.java)
+                .putExtra(BalatroActivity.EXTRA_GAME_PATH, Game.gameFile(this).absolutePath)
+        )
+        finish()
+    }
+
+    // --- tools ------------------------------------------------------------------
+
+    private fun syncNow() {
+        task("Syncing saves…") { addView(ProgressBar(context), lp(top = 12)) }
+        job = lifecycleScope.launch {
+            val r = runCatching {
+                val down = CloudSaves.pull(this@SetupActivity)
+                val up = CloudSaves.push(this@SetupActivity)
+                down to up
+            }
+            SteamSession.disconnect()
+            r.onFailure {
+                Log.w(tag, "sync failed", it)
+                SyncStatus.recordError(this@SetupActivity, it.message ?: "Steam unreachable")
+            }
+            showHome()
+        }
+    }
+
+    private fun repatch() {
+        busy("Applying fixes…")
+        lifecycleScope.launch {
+            runCatching { GameInstaller.ensurePatched(this@SetupActivity, force = true) }
+                .onSuccess { notice("Android fixes applied", "The installed game has the current patch.") }
+                .onFailure { notice("Could not apply the fixes", it.message ?: "Try reinstalling the game.") }
+        }
+    }
+
+    private fun backupSaves(uri: Uri) {
+        busy("Backing up…")
+        lifecycleScope.launch {
+            runCatching { SaveTools.exportTo(this@SetupActivity, uri) }
+                .onSuccess { notice("Saves backed up", "Your profiles and settings are in the zip you chose.") }
+                .onFailure { notice("Backup failed", it.message ?: "Could not write the file.") }
+        }
+    }
+
+    private fun restoreSaves(uri: Uri) {
+        confirm(
+            "Restore these saves?",
+            "They replace the saves on this device (a copy of the current ones is kept)." +
+                if (tokens.isLinked()) " They go to Steam Cloud at the next sync." else "",
+            "Restore",
+        ) {
+            busy("Restoring…")
+            lifecycleScope.launch {
+                runCatching { SaveTools.importFrom(this@SetupActivity, uri) }
+                    .onSuccess { notice("Saves restored", "$it file${if (it == 1) "" else "s"} restored.") }
+                    .onFailure { notice("Restore failed", it.message ?: "That file could not be read.") }
+            }
+        }
+    }
+
+    // --- getting the game -------------------------------------------------------
+
+    private fun installFromFile(uri: Uri) {
+        busy("Installing…")
+        job = lifecycleScope.launch {
+            runCatching { GameInstaller.installFromUri(this@SetupActivity, uri) }
+                .onSuccess { showHome() }
+                .onFailure { notice("Couldn't install that file", it.message ?: "That file could not be installed.") }
+        }
+    }
+
+    private fun downloadFromSteam() {
+        lateinit var bar: ProgressBar
+        lateinit var status: TextView
+        task("Downloading Balatro") {
+            bar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
+            addView(bar, lp(width = dp(420), top = 16))
+            status = text("Connecting to Steam…", 14f, Ui.TEXT_DIM)
+            addView(status, lp(top = 8))
+            addView(secondaryButton("Cancel") { job?.cancel(); showHome() }, lp(width = dp(240), top = 20))
+        }
+        job?.cancel()
+        job = lifecycleScope.launch {
+            try {
+                SteamDownload.downloadAndInstall(this@SetupActivity) { fraction, message ->
+                    runOnUiThread {
+                        if (fraction >= 0f) bar.progress = (fraction * 1000).toInt()
+                        status.text = message
+                    }
+                }
+                prefs.edit().putBoolean(KEY_CLOUD_ASKED, true).apply() // signed in already
+                showHome()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "Steam download failed", e)
+                notice("Download failed", e.message ?: "The download failed.")
+            }
+        }
+    }
+
+    // --- Steam sign-in ----------------------------------------------------------
+
+    private fun showQrSignIn(then: () -> Unit) {
+        lateinit var qr: ImageView
+        lateinit var status: TextView
+        // Landscape handhelds are short: keep the code, status and Cancel on screen.
+        val size = minOf(dp(220), resources.displayMetrics.heightPixels / 2)
+        task("Sign in with Steam") {
+            addView(text("In the Steam app on your phone: Steam Guard → Scan a QR code.", 14f, Ui.TEXT_DIM), lp(top = 4))
+            qr = ImageView(context).apply { setBackgroundColor(Color.WHITE) }
+            addView(qr, lp(width = size, height = size, top = 12))
+            status = text("Getting a code from Steam…", 14f, Ui.TEXT_DIM)
+            addView(status, lp(top = 8))
+            addView(secondaryButton("Cancel") { job?.cancel(); showHome() }, lp(width = dp(240), top = 12))
+        }
+        job?.cancel()
+        job = lifecycleScope.launch {
+            try {
+                SteamSession.qrLogin().collect { ev ->
+                    when (ev) {
+                        is SteamSession.QrEvent.Challenge -> {
+                            qr.setImageBitmap(qrBitmap(ev.url, size))
+                            status.text = "Waiting for you to approve…"
+                        }
+                        is SteamSession.QrEvent.Authenticated -> {
+                            status.text = "Signed in as ${ev.accountName}"
+                            tokens.save(ev.accountName, ev.refreshToken)
+                            SteamSession.logOn(ev.accountName, ev.refreshToken)
+                            then()
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(tag, "QR sign-in failed", e)
+                task("Sign-in didn't finish") {
+                    addView(text(e.message ?: "The code expired or was declined.", 15f, Ui.RED), lp(top = 8))
+                    addView(primaryButton("Try again") { showQrSignIn(then) }, lp(width = dp(300), top = 20))
+                    addView(secondaryButton("Back") { showHome() }, lp(width = dp(300), top = 12))
+                }
+            }
+        }
+    }
+
+    // --- screens ----------------------------------------------------------------
+
+    private fun show(v: View, home: Boolean, focus: View?) {
+        onHome = home
+        content.removeAllViews()
+        content.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        v.post { (focus ?: firstFocusable(v))?.requestFocus() }
+    }
+
+    /** A centred single-purpose screen (download, sign-in, confirmations...). */
+    private inline fun task(title: String, build: LinearLayout.() -> Unit) {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            // Wrap, not match: in a wrapping column a matching title would
+            // shrink to the widest other child (just a spinner on busy screens).
+            addView(text(title, 26f, bold = true), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            build()
+        }
+        show(ScrollView(this).apply {
+            isFillViewport = true
+            addView(FrameLayout(context).apply {
+                addView(col, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            })
+        }, home = false, focus = null)
+    }
+
+    /**
+     * Opened by the game as it quit: its process is still on its way out for a
+     * moment, so it doesn't count as running.
+     */
+    private var fromGame = false
+
+    private fun gameRunning() = !fromGame && GameProcess.isRunning(this)
+
+    private fun busy(title: String) = task(title) { addView(ProgressBar(context), lp(top = 16)) }
+
+    private fun notice(title: String, message: String) = task(title) {
+        addView(text(message, 16f, Ui.TEXT_DIM), lp(width = dp(520), top = 8))
+        addView(primaryButton("OK") { showHome() }, lp(width = dp(240), top = 20))
+    }
+
+    private fun confirm(title: String, message: String, action: String, onConfirm: () -> Unit) = task(title) {
+        addView(text(message, 16f, Ui.TEXT_DIM), lp(width = dp(520), top = 8))
+        // Cancel first, so a stray A press never confirms something destructive.
+        addView(secondaryButton("Cancel") { showHome() }, lp(width = dp(300), top = 20))
+        addView(secondaryButton(action, Ui.RED) { onConfirm() }, lp(width = dp(300), top = 12))
+    }
+
+    private fun firstFocusable(v: View): View? = when {
+        v.isFocusable && v.visibility == View.VISIBLE -> v
+        v is ViewGroup -> (0 until v.childCount).firstNotNullOfOrNull { firstFocusable(v.getChildAt(it)) }
+        else -> null
+    }
+
+    private fun lp(width: Int = ViewGroup.LayoutParams.WRAP_CONTENT, height: Int = ViewGroup.LayoutParams.WRAP_CONTENT,
+                   top: Int = 0, match: Boolean = false) =
+        LinearLayout.LayoutParams(if (match) ViewGroup.LayoutParams.MATCH_PARENT else width, height).apply {
+            topMargin = dp(top)
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+    private fun qrBitmap(content: String, size: Int): Bitmap {
+        val m = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+        val px = IntArray(size * size) { i -> if (m[i % size, i / size]) Color.BLACK else Color.WHITE }
+        return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+    }
+
+    companion object {
+        const val EXTRA_FROM_GAME = "dev.balatroroyale.FROM_GAME"
+        private const val KEY_CLOUD_ASKED = "cloud_asked"
+        private const val PULL_TIMEOUT_MS = 20_000L
+        private val CLOUD_CHOICES = listOf("Syncing", "Paused", "Not profile 3")
+        private const val STEAMODDED_RELEASES = "https://github.com/Steamodded/smods/releases"
+        private const val SOURCE_URL = "https://github.com/GOLDKatastrophe/balatro-royale"
+    }
+}

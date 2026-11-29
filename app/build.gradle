@@ -1,6 +1,7 @@
 import java.nio.charset.StandardCharsets
 
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
 
 android {
     namespace "org.love2d.android.executable"
@@ -10,7 +11,9 @@ android {
         applicationId project.properties["app.application_id"]
         versionCode project.properties["app.version_code"].toInteger()
         versionName project.properties["app.version_name"]
-        minSdk 16
+        // 26: JavaSteam's dependencies need java.time / invokedynamic-era APIs,
+        // and it covers essentially every device still in use.
+        minSdk 26
         compileSdk 34
         targetSdk 34
         
@@ -38,10 +41,42 @@ android {
             ORIENTATION:project.properties["app.orientation"],
         ]
     }
+    // One stable key for every build, so each new APK installs over the last
+    // one (a different key forces an uninstall, which deletes saves). The key
+    // is never in the repo: locally `signing.properties=<file>` in
+    // local.properties, in CI the BALATRO_SIGNING_PROPERTIES env var.
+    def signingProps = null
+    def signingFile = System.getenv('BALATRO_SIGNING_PROPERTIES')
+    if (signingFile == null) {
+        def local = rootProject.file('local.properties')
+        if (local.isFile()) {
+            def lp = new Properties()
+            local.withInputStream { lp.load(it) }
+            signingFile = lp.getProperty('signing.properties')
+        }
+    }
+    if (signingFile != null && new File(signingFile).isFile()) {
+        signingProps = new Properties()
+        new File(signingFile).withInputStream { signingProps.load(it) }
+    }
+    signingConfigs {
+        if (signingProps != null) {
+            stable {
+                storeFile file(signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['keyPassword']
+            }
+        }
+    }
     buildTypes {
+        debug {
+            if (signingProps != null) signingConfig signingConfigs.stable
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (signingProps != null) signingConfig signingConfigs.stable
         }
     }
     flavorDimensions = ['mode', 'recording']
@@ -61,6 +96,37 @@ android {
     }
     lint {
         abortOnError false
+        // AGP 8.1's lint embeds a Kotlin 1.8 analyser that cannot read the
+        // Kotlin 2.2 metadata in JavaSteam; it only produces noise.
+        checkReleaseBuilds false
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        resources {
+            excludes += ['META-INF/versions/**', 'META-INF/*.kotlin_module',
+                         'META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*']
+        }
+    }
+}
+
+// The app's licence, credits and every bundled licence text, shipped in the
+// APK (assets/legal) for the in-app "Licences and credits" screen.
+def legalAssets = layout.buildDirectory.dir("generated/legal")
+def copyLegal = tasks.register("copyLegal", Copy) {
+    from(rootProject.file("LICENSE"))
+    from(rootProject.file("NOTICE.md"))
+    from(rootProject.file("licenses")) { into "licenses" }
+    into legalAssets.map { it.dir("legal") }
+}
+android.sourceSets.main.assets.srcDir(legalAssets)
+tasks.named("preBuild") { dependsOn copyLegal }
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
@@ -69,4 +135,25 @@ dependencies {
     api fileTree(dir: 'libs', include: ['*.jar'])
     api 'androidx.appcompat:appcompat:1.6.1'
     api project(':love')
+
+    // Steam: CM connection, QR auth, Steam Cloud, depot download.
+    // Versions are the ones JavaSteam 1.8.0 pins (gradle/libs.versions.toml).
+    implementation 'in.dragonbra:javasteam:1.8.0'
+    implementation 'in.dragonbra:javasteam-depotdownloader:1.8.0'
+    implementation 'org.bouncycastle:bcprov-jdk18on:1.83'
+    implementation 'com.google.protobuf:protobuf-java:4.31.1'
+    implementation 'org.tukaani:xz:1.11'
+    implementation 'com.github.luben:zstd-jni:1.5.7-6@aar'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    // JavaSteam uses OkHttp internally but does not expose it to compile against.
+    implementation 'com.squareup.okhttp3:okhttp:5.3.2'
+
+    // Setup screen + background cloud push. Versions are the newest that still
+    // build against compileSdk 34 / AGP 8.1.
+    implementation 'androidx.activity:activity-ktx:1.8.2'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.6.2'
+    implementation 'androidx.work:work-runtime-ktx:2.9.1'
+    implementation 'com.google.zxing:core:3.5.3'
+
+    testImplementation 'junit:junit:4.13.2'
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balatro Royale launcher icon, background. Original artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:pathData="M0,0 H108 V108 H0 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="0" android:endX="108" android:endY="108"><item android:offset="0" android:color="#E8424A"/><item android:offset="0.55" android:color="#7A2E6E"/><item android:offset="1" android:color="#1E63B8"/></gradient></aapt:attr></path>
+  <path android:fillColor="#2E000000" android:pathData="M-10,72 C20,52 40,97 70,74 S110,62 120,42 L120,120 L-10,120Z"/>
+  <path android:fillColor="#1AFFFFFF" android:pathData="M-10,30 C15,10 40,40 60,22 S100,10 120,0 L-10,-10Z"/>
+</vector>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balatro Royale: the launcher's window. Its background is what shows
+     while the app starts, so it matches the default theme, not grey. -->
+<resources>
+    <color name="royale_start">#10203A</color>
+    <style name="Royale.Launcher" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/royale_start</item>
+    </style>
+</resources>

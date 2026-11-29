@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Balatro Royale launcher icon, foreground: two fanned cards and a crown. Original artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+ <group android:pivotX="54" android:pivotY="56" android:scaleX="0.86" android:scaleY="0.86">
+  <group android:rotation="14" android:pivotX="54" android:pivotY="58">
+    <group android:translateX="2" android:translateY="3"><path android:fillColor="#40000000" android:pathData="M39.5,26 H70.5 A5.5,5.5 0 0 1 76,31.5 V80.5 A5.5,5.5 0 0 1 70.5,86 H39.5 A5.5,5.5 0 0 1 34,80.5 V31.5 A5.5,5.5 0 0 1 39.5,26 Z"/></group>
+    <path android:fillColor="#1E63B8" android:pathData="M39.5,26 H70.5 A5.5,5.5 0 0 1 76,31.5 V80.5 A5.5,5.5 0 0 1 70.5,86 H39.5 A5.5,5.5 0 0 1 34,80.5 V31.5 A5.5,5.5 0 0 1 39.5,26 Z"/>
+    <path android:strokeColor="#B3FFFFFF" android:strokeWidth="1.4" android:pathData="M41.0,29.5 H69.0 A3.5,3.5 0 0 1 72.5,33.0 V79.0 A3.5,3.5 0 0 1 69.0,82.5 H41.0 A3.5,3.5 0 0 1 37.5,79.0 V33.0 A3.5,3.5 0 0 1 41.0,29.5 Z"/>
+  </group>
+  <group android:rotation="-8" android:pivotX="54" android:pivotY="58">
+    <group android:translateX="2" android:translateY="3"><path android:fillColor="#4D000000" android:pathData="M39.5,26 H70.5 A5.5,5.5 0 0 1 76,31.5 V80.5 A5.5,5.5 0 0 1 70.5,86 H39.5 A5.5,5.5 0 0 1 34,80.5 V31.5 A5.5,5.5 0 0 1 39.5,26 Z"/></group>
+    <path android:fillColor="#FAF6EE" android:pathData="M39.5,26 H70.5 A5.5,5.5 0 0 1 76,31.5 V80.5 A5.5,5.5 0 0 1 70.5,86 H39.5 A5.5,5.5 0 0 1 34,80.5 V31.5 A5.5,5.5 0 0 1 39.5,26 Z"/>
+    <path android:strokeColor="#E8424A" android:strokeWidth="1.8" android:pathData="M41.0,29.5 H69.0 A3.5,3.5 0 0 1 72.5,33.0 V79.0 A3.5,3.5 0 0 1 69.0,82.5 H41.0 A3.5,3.5 0 0 1 37.5,79.0 V33.0 A3.5,3.5 0 0 1 41.0,29.5 Z"/>
+    <path android:strokeColor="#7A4A00" android:strokeWidth="1.3" android:strokeLineJoin="round" android:pathData="M41,64 L40,45 L48,53 L55,40 L62,53 L70,45 L69,64Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="38" android:endX="0" android:endY="70"><item android:offset="0" android:color="#FFE07A"/><item android:offset="1" android:color="#E89A10"/></gradient></aapt:attr></path>
+    <path android:strokeColor="#7A4A00" android:strokeWidth="1.3" android:pathData="M42.6,64 H67.4 A1.6,1.6 0 0 1 69,65.6 V68.4 A1.6,1.6 0 0 1 67.4,70 H42.6 A1.6,1.6 0 0 1 41,68.4 V65.6 A1.6,1.6 0 0 1 42.6,64 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="0" android:startY="38" android:endX="0" android:endY="70"><item android:offset="0" android:color="#FFE07A"/><item android:offset="1" android:color="#E89A10"/></gradient></aapt:attr></path>
+    <path android:fillColor="#E8424A" android:pathData="M37.7,43.5 a2.3,2.3 0 1 0 4.6,0 a2.3,2.3 0 1 0 -4.6,0 Z M67.7,43.5 a2.3,2.3 0 1 0 4.6,0 a2.3,2.3 0 1 0 -4.6,0 Z M45.4,59 a1.6,1.6 0 1 0 3.2,0 a1.6,1.6 0 1 0 -3.2,0 Z M61.4,59 a1.6,1.6 0 1 0 3.2,0 a1.6,1.6 0 1 0 -3.2,0 Z"/>
+    <path android:fillColor="#1E63B8" android:pathData="M52.4,38.5 a2.6,2.6 0 1 0 5.2,0 a2.6,2.6 0 1 0 -5.2,0 Z M52.3,57 a2.7,2.7 0 1 0 5.4,0 a2.7,2.7 0 1 0 -5.4,0 Z"/>
+  </group>
+ </group>
+</vector>

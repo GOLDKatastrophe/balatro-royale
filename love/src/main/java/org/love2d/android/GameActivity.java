@@ -55,7 +55,8 @@ import androidx.core.app.ActivityCompat;
 
 public class GameActivity extends SDLActivity {
     private static DisplayMetrics metrics = null;
-    private static String gamePath = "";
+    // balatro-royale: protected so BalatroActivity can boot a game in private storage.
+    protected static String gamePath = "";
     private static Vibrator vibrator = null;
     protected final int[] externalStorageRequestDummy = new int[1];
     protected final int[] recordAudioRequestDummy = new int[1];
@@ -63,7 +64,7 @@ public class GameActivity extends SDLActivity {
     public static final int RECORD_AUDIO_REQUEST_CODE = 3;
     private static boolean immersiveActive = false;
     private static boolean needToCopyGameInArchive = false;
-    private boolean storagePermissionUnnecessary = false;
+    protected boolean storagePermissionUnnecessary = false;
     private boolean shortEdgesMode = false;
     public boolean embed = false;
     public int safeAreaTop = 0;

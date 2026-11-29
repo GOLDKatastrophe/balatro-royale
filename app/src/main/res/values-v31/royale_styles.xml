@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ start screen: the app icon on the theme's own colour.
+     On Android 13+ the launcher tells the system which one to use next time
+     (SplashScreen.setSplashScreenTheme), so it follows the chosen theme. -->
+<resources>
+    <style name="Royale.Launcher" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/royale_start</item>
+        <item name="android:windowSplashScreenBackground">@color/royale_start</item>
+    </style>
+    <style name="Royale.Splash.Midnight" parent="Royale.Launcher">
+        <item name="android:windowSplashScreenBackground">#10203A</item>
+    </style>
+    <style name="Royale.Splash.Felt" parent="Royale.Launcher">
+        <item name="android:windowSplashScreenBackground">#153C2C</item>
+    </style>
+    <style name="Royale.Splash.RedDeck" parent="Royale.Launcher">
+        <item name="android:windowSplashScreenBackground">#3A1A2A</item>
+    </style>
+    <style name="Royale.Splash.BlueDeck" parent="Royale.Launcher">
+        <item name="android:windowSplashScreenBackground">#0E2547</item>
+    </style>
+    <style name="Royale.Splash.Purple" parent="Royale.Launcher">
+        <item name="android:windowSplashScreenBackground">#1E1440</item>
+    </style>
+    <style name="Royale.Splash.Oled" parent="Royale.Launcher">
+        <item name="android:windowSplashScreenBackground">#000000</item>
+    </style>
+</resources>
