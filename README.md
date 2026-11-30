@@ -4,7 +4,8 @@ Play **your Steam copy of Balatro** on Android, with your Steam Cloud saves. An 
 open-source launcher built on [LÖVE](https://love2d.org).
 
 > Not affiliated with LocalThunk, Playstack or Valve. Contains no game code or art: you need
-> to own Balatro on Steam. Don't own it there? Get the official Android version instead.
+> to own Balatro on Steam. Don't own it yet? Buy it on Steam if you'd like it on PC or Steam Deck
+> too, or get the official Android version if you only play on your phone.
 
 <p>
   <img src="docs/images/launcher.png" alt="The launcher on an AYN Thor: Play, Steam Cloud sync and settings" height="260">
@@ -39,7 +40,8 @@ or follow releases with Obtainium:
 ## FAQ
 
 **Why not the official Android version?** If you only play on your phone, buy that one. This
-is for people who already own Balatro on Steam and want those saves, mods, or a second screen.
+is for people who own Balatro on Steam, or would like to, and want one copy and one set of saves
+across PC, Steam Deck and Android, or mods, or a second screen.
 
 **Is my Steam account safe?** Scan a QR code with the Steam app and the app never sees your
 password. If Steam is on the same device, you can use your password instead: it's encrypted with
