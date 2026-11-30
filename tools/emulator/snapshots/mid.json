@@ -1,0 +1,216 @@
+{
+ "speed": 1,
+ "stage": "run",
+ "state": "SELECTING_HAND",
+ "ante": 3,
+ "win_ante": 8,
+ "round": 5,
+ "dollars": 9,
+ "chips": 0,
+ "hands_left": 3,
+ "discards_left": 4,
+ "deck": 43,
+ "deck_total": 54,
+ "hands": [
+  {
+   "key": "Straight Flush",
+   "name": "Straight Flush",
+   "order": 0,
+   "level": 1,
+   "chips": 100,
+   "mult": 8,
+   "played": 0
+  },
+  {
+   "key": "Four of a Kind",
+   "name": "Four of a Kind",
+   "order": 1,
+   "level": 2,
+   "chips": 90,
+   "mult": 10,
+   "played": 0
+  },
+  {
+   "key": "Full House",
+   "name": "Full House",
+   "order": 2,
+   "level": 2,
+   "chips": 65,
+   "mult": 6,
+   "played": 0
+  },
+  {
+   "key": "Flush",
+   "name": "Flush",
+   "order": 3,
+   "level": 2,
+   "chips": 50,
+   "mult": 6,
+   "played": 0
+  },
+  {
+   "key": "Straight",
+   "name": "Straight",
+   "order": 4,
+   "level": 1,
+   "chips": 30,
+   "mult": 4,
+   "played": 5
+  },
+  {
+   "key": "Three of a Kind",
+   "name": "Three of a Kind",
+   "order": 5,
+   "level": 2,
+   "chips": 50,
+   "mult": 5,
+   "played": 1
+  },
+  {
+   "key": "Two Pair",
+   "name": "Two Pair",
+   "order": 6,
+   "level": 1,
+   "chips": 20,
+   "mult": 2,
+   "played": 0
+  },
+  {
+   "key": "Pair",
+   "name": "Pair",
+   "order": 7,
+   "level": 1,
+   "chips": 10,
+   "mult": 2,
+   "played": 0
+  },
+  {
+   "key": "High Card",
+   "name": "High Card",
+   "order": 8,
+   "level": 1,
+   "chips": 5,
+   "mult": 1,
+   "played": 0
+  }
+ ],
+ "royal_flushes": 0,
+ "jokers": [
+  {
+   "name": "Test Joker",
+   "set": "Joker",
+   "edition": false,
+   "debuffed": false,
+   "sell": 3,
+   "desc": [
+    [
+     [
+      "+4",
+      "#FE5F55"
+     ],
+     [
+      " Mult"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "Long Description",
+   "set": "Joker",
+   "edition": false,
+   "debuffed": false,
+   "sell": 3,
+   "desc": [
+    [
+     [
+      "+20",
+      "#009DFF"
+     ],
+     [
+      " Chips for each card left in your "
+     ],
+     [
+      "draw pile",
+      "#FDA200"
+     ]
+    ],
+    [
+     [
+      "Resets at the end of each round"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "Foil Example",
+   "set": "Joker",
+   "edition": "foil",
+   "debuffed": false,
+   "sell": 3,
+   "desc": [
+    [
+     [
+      "+1",
+      "#FDA200"
+     ],
+     [
+      " hand size"
+     ]
+    ]
+   ]
+  }
+ ],
+ "joker_limit": 5,
+ "consumables": [],
+ "consumable_limit": 2,
+ "draw": [
+  "S2|||",
+  "S3|||",
+  "S4|||",
+  "S5|||",
+  "S6|||",
+  "S7|||",
+  "S8|glass||",
+  "S9|||",
+  "S10|||",
+  "S11|||",
+  "S12|||",
+  "S14|||",
+  "H2|||",
+  "H3|||",
+  "H4|||",
+  "H5|||",
+  "H6|||",
+  "H7|||",
+  "H8|||",
+  "H9|||",
+  "H11|||",
+  "H12|steel||",
+  "H14||Red|",
+  "C4|||",
+  "C5|lucky||",
+  "C6|||",
+  "C8|||",
+  "C9|||",
+  "C10|||",
+  "C12|||",
+  "C13|||",
+  "D2|||",
+  "D3|||",
+  "D4|||",
+  "D5|||",
+  "D6|glass||",
+  "D7|||",
+  "D11|||",
+  "D12|||foil",
+  "D13|||",
+  "D14|||",
+  "S12|||",
+  "H4|||"
+ ],
+ "vouchers": [
+  "v_grabber|Extra Hands",
+  "v_nacho_tong|More Hands",
+  "v_planet_merchant|Star Shop"
+ ]
+}

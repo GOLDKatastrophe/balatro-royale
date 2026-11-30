@@ -13,7 +13,9 @@ import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -27,6 +29,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import dev.balatroroyale.Ui.dp
+import dev.balatroroyale.Ui.field
 import dev.balatroroyale.Ui.primaryButton
 import dev.balatroroyale.Ui.row
 import dev.balatroroyale.Ui.secondaryButton
@@ -37,7 +40,9 @@ import dev.balatroroyale.steam.SteamDownload
 import dev.balatroroyale.steam.SteamSession
 import dev.balatroroyale.steam.SyncStatus
 import dev.balatroroyale.steam.TokenStore
+import `in`.dragonbra.javasteam.enums.EResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
@@ -123,7 +128,9 @@ class SetupActivity : ComponentActivity() {
             e.downTime, e.eventTime, e.action, code, e.repeatCount,
             e.metaState, e.deviceId, e.scanCode, e.flags, e.source,
         )
-        val confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+        // Text fields handle Enter themselves (next field, or submit).
+        val confirm = (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) &&
+            currentFocus !is EditText
         if (confirm && e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && window.decorView.isInTouchMode) {
             confirmDownInTouchMode = true
         } else if (confirm && e.action == KeyEvent.ACTION_UP && confirmDownInTouchMode) {
@@ -176,7 +183,10 @@ class SetupActivity : ComponentActivity() {
             if (installed) addView(gameSection(linked != null), lp(match = true, top = 12))
             addView(savesSection(), lp(match = true, top = 12))
             addView(settingsSection(), lp(match = true, top = 12))
-            if (hasSecondScreen()) addView(secondScreenSection(), lp(match = true, top = 12))
+            if (hasSecondScreen()) {
+                addView(secondScreenSection(), lp(match = true, top = 12))
+                addView(accessibilitySection(), lp(match = true, top = 12))
+            }
             addView(modsSection(), lp(match = true, top = 12))
             addView(aboutSection(), lp(match = true, top = 12))
             addView(text("App version ${appVersion()} · plays your own copy of Balatro; contains no game data.", 12f, Ui.TEXT_FAINT), lp(match = true, top = 12))
@@ -313,13 +323,9 @@ class SetupActivity : ComponentActivity() {
 
     private fun secondScreenSection() = section("Second screen", Ui.GOLD).apply {
         toggle("Run info on the second screen",
-            "Blind, score, hand levels and your jokers' effects, plus pause, sync, speed and quit buttons.",
+            "Your poker hands, what's left to draw, and your jokers, consumables and vouchers. The \u22EF button has sync, speed and quit.",
             { settings.companion }, { settings.companion = it })
-        cycle("Text size", "Size of everything on the second screen.",
-            Settings.PANEL_SIZES.map { it.first }, { settings.panelSize }, { settings.panelSize = it })
-        cycle("Accent colour", "Section markers, the title and your most played hand. Mixed: each section its own colour.",
-            Settings.PANEL_ACCENTS.map { it.first }, { settings.panelAccent }, { settings.panelAccent = it })
-        cycle("Poker hands", "Full: levels, times played, chips and mult. Compact: no chips and mult, so card descriptions get most of the width. Off: cards get the whole screen.",
+        cycle("Poker hands", "Full: levels, times played, chips and mult. Compact: no chips and mult, so cards get more of the width. Off: no hands; the draw pile sits above your cards.",
             Settings.PANEL_HANDS, { settings.panelHands }, { settings.panelHands = it })
         toggle("Card descriptions", "What each joker and consumable does. Off: names only, so more fit.",
             { settings.panelDescriptions }, { settings.panelDescriptions = it })
@@ -330,6 +336,13 @@ class SetupActivity : ComponentActivity() {
         addView(text("Changes apply the next time the game starts. This section only appears when a second display is connected; on a phone with one screen the game plays as usual, in landscape, without the panel.", 13f, Ui.TEXT_FAINT, center = false).apply {
             setPadding(dp(14), dp(4), dp(14), dp(8))
         })
+    }
+
+    private fun accessibilitySection() = section("Accessibility", Ui.BLUE).apply {
+        cycle("Larger second-screen text",
+            "Bigger text on the second screen. To make room, the draw pile is hidden, and Extra large also uses " +
+                "the Compact poker hands. Experimental: some layouts may not fit perfectly.",
+            Settings.LARGER_TEXT.map { it.first }, { settings.panelLarger }, { settings.panelLarger = it })
     }
 
     private fun aboutSection() = section("About", Ui.GREEN).apply {
@@ -817,7 +830,10 @@ class SetupActivity : ComponentActivity() {
             addView(qr, lp(width = size, height = size, top = 12))
             status = text("Getting a code from Steam…", 14f, Ui.TEXT_DIM)
             addView(status, lp(top = 8))
-            addView(secondaryButton("Cancel") { job?.cancel(); showHome() }, lp(width = dp(240), top = 12))
+            addView(buttonPair(
+                secondaryButton("No second device? Use your password") { job?.cancel(); showPasswordSignIn(then) },
+                secondaryButton("Cancel") { job?.cancel(); showHome() },
+            ), lp(top = 12))
         }
         job?.cancel()
         job = lifecycleScope.launch {
@@ -849,10 +865,175 @@ class SetupActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * For players whose Steam app is on this device: it can't scan a code on
+     * its own screen. See SteamSession.passwordLogin for what happens to the
+     * password; docs/steam-sign-in.md explains it to players.
+     */
+    private fun showPasswordSignIn(then: () -> Unit, account: String = "", error: String? = null) {
+        lateinit var name: EditText
+        lateinit var pass: EditText
+        fun submit() {
+            val user = name.text.toString().trim()
+            val pw = pass.text.toString()
+            pass.text.clear()
+            if (user.isEmpty() || pw.isEmpty()) {
+                showPasswordSignIn(then, user, "Enter your Steam account name and password.")
+                return
+            }
+            busy("Signing in…")
+            secure()
+            job?.cancel()
+            job = lifecycleScope.launch {
+                try {
+                    val ev = SteamSession.passwordLogin(user, pw, guardPrompts())
+                    busy("Signing in…")
+                    tokens.save(ev.accountName, ev.refreshToken)
+                    SteamSession.logOn(ev.accountName, ev.refreshToken)
+                    then()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The result code only: nothing typed ever reaches the log.
+                    Log.w(tag, "Password sign-in failed: ${SteamSession.authResult(e) ?: e.javaClass.simpleName}")
+                    showPasswordSignIn(then, user, signInError(e))
+                }
+            }
+        }
+        task("Sign in with your password") {
+            addView(text(PASSWORD_PROMISE, 14f, Ui.TEXT_DIM), lp(width = dp(560), top = 4))
+            if (error != null) addView(text(error, 15f, Ui.RED), lp(width = dp(560), top = 10))
+            name = field("Steam account name").apply {
+                setText(account)
+                imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
+                setOnEditorActionListener { _, _, ev -> if (ev == null || ev.action == KeyEvent.ACTION_UP) pass.requestFocus(); true }
+            }
+            addView(name, lp(width = dp(360), top = 14))
+            pass = field("Password", password = true).apply {
+                imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                setOnEditorActionListener { _, _, ev -> if (ev == null || ev.action == KeyEvent.ACTION_UP) submit(); true }
+            }
+            addView(pass, lp(width = dp(360), top = 10))
+            addView(buttonPair(
+                primaryButton("Sign in") { submit() },
+                secondaryButton("Back") { showQrSignIn(then) },
+            ), lp(top = 16))
+            addView(secondaryButton("How your password is handled", Ui.TEXT_DIM) {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SIGN_IN_DOC))) }
+            }, lp(top = 10))
+        }
+        secure()
+        (if (account.isEmpty()) name else pass).requestFocus()
+    }
+
+    /** Steam Guard steps after the password, shown as screens of their own. */
+    private fun guardPrompts() = object : SteamSession.GuardPrompts {
+        override suspend fun approveInApp(useCode: (suspend (String) -> Boolean)?) = withContext(Dispatchers.Main) {
+            task("Approve in the Steam app") {
+                addView(text("Steam sent a sign-in request to the Steam app. Open it and tap Approve; " +
+                    "this screen moves on by itself.", 15f, Ui.TEXT_DIM), lp(width = dp(520), top = 6))
+                addView(ProgressBar(context), lp(top = 10))
+                val cancel = secondaryButton("Cancel") { job?.cancel(); showHome() }
+                if (useCode == null) {
+                    addView(cancel, lp(width = dp(240), top = 12))
+                    return@task
+                }
+                addView(text("Or type the Steam Guard code the app shows:", 14f, Ui.TEXT_DIM), lp(top = 10))
+                val code = field("Code", numeric = true)
+                val status = text("", 14f, Ui.TEXT_DIM)
+                fun go() {
+                    val c = code.text.toString().trim()
+                    if (c.isEmpty()) return
+                    status.setTextColor(Ui.TEXT_DIM)
+                    status.text = "Checking…"
+                    lifecycleScope.launch {
+                        val ok = runCatching { useCode(c) }
+                        if (ok.getOrNull() == true) {
+                            status.text = "Code accepted. Signing in…"
+                        } else {
+                            status.setTextColor(Ui.RED)
+                            status.text = ok.exceptionOrNull()?.let { signInError(it) } ?: "That code didn't work. Try the one showing now."
+                        }
+                    }
+                }
+                code.setOnEditorActionListener { _, _, ev -> if (ev == null || ev.action == KeyEvent.ACTION_UP) go(); true }
+                addView(code, lp(width = dp(200), top = 6))
+                addView(status, lp(top = 4))
+                addView(buttonPair(secondaryButton("Use code") { go() }, cancel), lp(top = 8))
+            }
+            secure()
+        }
+
+        override suspend fun deviceCode(previousWrong: Boolean) = askCode(
+            "Enter your Steam Guard code",
+            "Open the Steam app and type the code from its Steam Guard tab.",
+            previousWrong,
+        )
+
+        override suspend fun emailCode(emailHint: String, previousWrong: Boolean) = askCode(
+            "Check your email",
+            "Steam emailed a code to ${emailHint.ifBlank { "your account's email address" }}. Type it here.",
+            previousWrong,
+        )
+    }
+
+    private suspend fun askCode(title: String, message: String, wrong: Boolean): String = withContext(Dispatchers.Main) {
+        val answer = CompletableDeferred<String>()
+        lateinit var code: EditText
+        fun go() {
+            val c = code.text.toString().trim()
+            if (c.isEmpty()) return
+            answer.complete(c)
+            busy("Checking the code…")
+            secure()
+        }
+        task(title) {
+            addView(text(message, 15f, Ui.TEXT_DIM), lp(width = dp(520), top = 6))
+            if (wrong) addView(text("That code didn't work. Try again.", 15f, Ui.RED), lp(top = 8))
+            code = field("Code", numeric = true).apply {
+                imeOptions = imeOptions or android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                setOnEditorActionListener { _, _, ev -> if (ev == null || ev.action == KeyEvent.ACTION_UP) go(); true }
+            }
+            addView(code, lp(width = dp(200), top = 12))
+            addView(buttonPair(
+                primaryButton("Continue") { go() },
+                secondaryButton("Cancel") { job?.cancel(); showHome() },
+            ), lp(top = 16))
+        }
+        secure()
+        code.requestFocus()
+        answer.await()
+    }
+
+    private fun signInError(e: Throwable): String = when (SteamSession.authResult(e)) {
+        EResult.InvalidPassword ->
+            "That account name or password isn't right. Steam wants your account name here, not your email address."
+        EResult.RateLimitExceeded, EResult.AccountLoginDeniedThrottle ->
+            "Steam has paused sign-ins for this account after too many tries. Wait a while, then try again."
+        EResult.TwoFactorCodeMismatch, EResult.InvalidLoginAuthCode -> "That code didn't work."
+        EResult.Fail, EResult.Expired, EResult.FileNotFound -> "The sign-in was declined or timed out. Try again."
+        else -> "Steam couldn't sign you in (${e.message ?: "no reason given"})."
+    }
+
+    /** Sign-in screens are kept out of screenshots, screen recording and the recent-apps preview. */
+    private fun secure() = window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
+    /** Two buttons side by side, or stacked on narrow screens. */
+    private fun buttonPair(a: View, b: View) = LinearLayout(this).apply {
+        val wide = resources.configuration.screenWidthDp >= 600
+        orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        addView(a, LinearLayout.LayoutParams(if (wide) ViewGroup.LayoutParams.WRAP_CONTENT else dp(300), ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(b, LinearLayout.LayoutParams(if (wide) ViewGroup.LayoutParams.WRAP_CONTENT else dp(300), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            if (wide) leftMargin = dp(12) else topMargin = dp(12)
+        })
+    }
+
     // --- screens ----------------------------------------------------------------
 
     private fun show(v: View, home: Boolean, focus: View?) {
         onHome = home
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) // sign-in screens set it again
         content.removeAllViews()
         content.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         v.post { (focus ?: firstFocusable(v))?.requestFocus() }
@@ -926,5 +1107,11 @@ class SetupActivity : ComponentActivity() {
         private val CLOUD_CHOICES = listOf("Syncing", "Paused", "Not profile 3")
         private const val STEAMODDED_RELEASES = "https://github.com/Steamodded/smods/releases"
         private const val SOURCE_URL = "https://github.com/GOLDKatastrophe/balatro-royale"
+        private const val SIGN_IN_DOC = "$SOURCE_URL/blob/main/docs/steam-sign-in.md"
+        private const val PASSWORD_PROMISE =
+            "Your password goes only to Steam. Balatro Royale encrypts it with Steam's own key, sends it, " +
+                "and forgets it: it is never saved, logged or sent anywhere else. Steam then gives back the " +
+                "same sign-in a QR code would, kept locked in this device's secure storage. You can sign out " +
+                "here or from Steam at any time."
     }
 }

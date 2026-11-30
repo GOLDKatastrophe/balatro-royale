@@ -14,7 +14,7 @@ patch so that it starts only when mods are on.
 | `app/src/main/java/dev/balatroroyale/Bridge.kt` | App → game messages (UDP on loopback; LÖVE ships LuaSocket) |
 | `app/src/main/java/dev/balatroroyale/CompanionPanel.kt` | Second-screen panel (AYN Thor's lower display): run info and tools |
 | `app/src/main/java/dev/balatroroyale/GameInstaller.kt` | `.exe` / `.app` zip / `.love` → `Balatro.love` |
-| `app/src/main/java/dev/balatroroyale/steam/` | JavaSteam session, QR login, token store, depot download, cloud sync (`SaveContent.kt` compares saves by contents; tests in `app/src/test`) |
+| `app/src/main/java/dev/balatroroyale/steam/` | JavaSteam session, QR and password login, token store, depot download, cloud sync (`SaveContent.kt` compares saves by contents; tests in `app/src/test`) |
 | `app/src/main/java/dev/balatroroyale/CloudPushWorker.kt` | WorkManager push that survives the process dying |
 | `app/src/main/java/dev/balatroroyale/Mods.kt` | Mod install and removal, cloud choices with mods on, the copy of saves from before mods |
 | `app/src/main/java/dev/balatroroyale/Housekeeping.kt` | Clears the downloaded update, old backup copies and Lovely logs when the launcher opens |
@@ -68,11 +68,12 @@ notes in game. It also adds 8× and 16× game speeds.
 On devices with a second display (the AYN Thor's lower screen), the game process
 shows a `Presentation` there that never takes focus, so the controller stays on the
 game. Twice a second the patch sends a JSON snapshot over UDP to the port the panel
-writes to `save/Balatro/royale_companion_port`: blind and score, money, ante, hands,
-discards, deck, poker hand levels, jokers and consumables with their descriptions (the
-same numbers and colours as the in-game tooltips) and vouchers. The panel's buttons
-send `pause`, `speed|N` and `quit` back through `Bridge`; Sync now asks for a cloud
-push. Use `127.0.0.1` explicitly: Android's `InetAddress.getLoopbackAddress()` is `::1`,
+writes to `save/Balatro/royale_companion_port` (and resends it unchanged every 3 s):
+poker hand levels, the draw pile (`card|enhancement|seal|edition` per card, e.g.
+`S14|glass|Red|foil`, `X` for a stone card), jokers and consumables with their descriptions
+(the same numbers and colours as the in-game tooltips) and vouchers (`key|name`). The panel's corner
+menu sends `speed|N` and `quit` back through `Bridge` (the game still accepts `pause`);
+its Sync now asks for a cloud push. Use `127.0.0.1` explicitly: Android's `InetAddress.getLoopbackAddress()` is `::1`,
 which the game's IPv4 socket never sees.
 
 The panel only exists on a second display: the Thor's lower screen, another dual-screen
@@ -86,10 +87,16 @@ Purple, OLED black) drawn over our own slowly turning swirl, an AGSL shader writ
 app (Android 13+; older versions get a still gradient). The panel redraws it only 8 times a
 second and stops it while dimmed.
 
-Its look is set in the launcher's Second screen section (read when the game starts): text size
-on top of the automatic scaling, an accent colour, hiding the poker hands or card descriptions,
-dimming after a minute with no change in the game (a tap or a change wakes it; background sync
-notes don't), and a CRT overlay of scanlines and a vignette that follows the game's CRT slider.
+Its look is set in the launcher's Second screen section (read when the game starts): hiding the
+poker hands or card descriptions, dimming after a minute with no change in the game (a tap or a
+change wakes it; background sync notes don't), and a CRT overlay of scanlines and a vignette
+that follows the game's CRT slider. Accessibility adds Large and Extra large text, which hide the
+draw pile (Extra large also forces Compact hands). Each column's text then grows or shrinks in
+0.05 steps until it fits (`CompanionPanel.fit`); once a column is at its smallest, the draw
+pile shrinks on its own, down to 70%.
+
+To test the panel without a Thor, see [tools/emulator](../tools/emulator/README.md): an
+emulator set up like one, and a stub game that feeds the panel test snapshots.
 
 ### Mods
 
@@ -118,4 +125,5 @@ can point the check at a test server by writing its URL to `files/update_api_url
 2. Build and sign with the project key: `./gradlew :app:assembleNormalNoRecordRelease`.
 3. Tag `vX.Y.Z` and publish a GitHub release with one APK named `balatro-royale-X.Y.Z.apk`
    and the changes in the release notes (the app shows them before updating). One APK per
-   release keeps Obtainium's automatic updates working.
+   release keeps Obtainium's automatic updates working. Also attach `balatro-royale-artwork.zip`
+   (the images in `artwork/` plus its README and preview); the updater only looks at `.apk` files.

@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
  */
 object GamePatch {
     /** Bump when PATCH_LUA changes; installed copies are re-patched on launch. */
-    private const val PATCH_ID = "-- balatro-royale patch 15"
+    private const val PATCH_ID = "-- balatro-royale patch 20"
     private const val PATCH_FILE = "balatro_royale_patch.lua"
 
     /** Appended to main.lua: the patch's hook for wrapping game classes. */
@@ -272,6 +272,20 @@ if love.system.getOS() == 'Android' then
       }
     end
     snap.deck = G.deck and #G.deck.cards or 0
+    -- The draw pile, for the panel's deck tracker: "card|enhancement|seal|edition",
+    -- where card is "S14" for the ace of spades or "X" for a stone card (no
+    -- rank or suit), e.g. "H7|glass|Red|" or "D12|||foil".
+    local draw = {}
+    for _, card in ipairs(G.deck and G.deck.cards or {}) do
+      local b = card.base
+      local key = card.config and card.config.center and card.config.center.key or 'c_base'
+      local enh = key ~= 'c_base' and key:gsub('^m_', '') or ''
+      local id = (enh == 'stone' and 'X') or (b and b.suit and b.id and b.suit:sub(1, 1) .. b.id)
+      if id then
+        draw[#draw + 1] = id .. '|' .. enh .. '|' .. (card.seal or '') .. '|' .. (card.edition and card.edition.type or '')
+      end
+    end
+    snap.draw = draw
     snap.deck_total = G.playing_cards and #G.playing_cards or 0
     local hands = {}
     for name, h in pairs(g.hands or {}) do
@@ -292,10 +306,11 @@ if love.system.getOS() == 'Android' then
       local c = G.P_CENTERS[key]
       if c then
         local ok, name = pcall(localize, { type = 'name_text', key = key, set = 'Voucher' })
-        vouchers[#vouchers + 1] = { order = c.order or 0, name = ok and name or c.name }
+        vouchers[#vouchers + 1] = { order = c.order or 0, name = key .. '|' .. (ok and name or c.name) }
       end
     end
     table.sort(vouchers, function(x, y) return x.order < y.order end)
+    -- "v_grabber|Grabber": the key lets the panel show both tiers as one ("Grabber II").
     for i, v in ipairs(vouchers) do vouchers[i] = v.name end
     snap.vouchers = vouchers
     return snap
@@ -395,13 +410,18 @@ function balatro_royale_after_profile()
   -- write copies the save tables on the game thread, and the flush when the
   -- game goes to the background already covers closing from the app switcher.
   if royale.skip_intro ~= nil then s.skip_splash = royale.skip_intro and 'Yes' or 'No' end
-  if s.tutorial_complete then return end
-  local p = G.PROFILES and G.PROFILES[s.profile or 1]
-  local c = p and p.career_stats
-  if c and ((c.c_rounds or 0) > 0 or (c.c_wins or 0) > 0) then
-    s.tutorial_complete = true
-    s.tutorial_progress = nil
+  if not s.tutorial_complete then
+    local p = G.PROFILES and G.PROFILES[s.profile or 1]
+    local c = p and p.career_stats
+    if c and ((c.c_rounds or 0) > 0 or (c.c_wins or 0) > 0) then
+      s.tutorial_complete = true
+      s.tutorial_progress = nil
+    end
   end
+  -- A brand-new profile has no tutorial state until the game's first update
+  -- creates it, and the main menu reads it: skipping the intro straight to
+  -- the menu would crash. (On PC the option only exists after a first run.)
+  if not s.tutorial_complete and not s.tutorial_progress then s.skip_splash = 'No' end
 end
 
 -- Sends Balatro's queued saves to its save thread now, as Game:update does

@@ -7,7 +7,11 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import `in`.dragonbra.javasteam.enums.EResult
+import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesAuthSteamclient.EAuthSessionGuardType
 import `in`.dragonbra.javasteam.steam.authentication.AuthSessionDetails
+import `in`.dragonbra.javasteam.steam.authentication.AuthenticationException
+import `in`.dragonbra.javasteam.steam.authentication.CredentialsAuthSession
+import `in`.dragonbra.javasteam.steam.authentication.IAuthenticator
 import `in`.dragonbra.javasteam.steam.authentication.IChallengeUrlChanged
 import `in`.dragonbra.javasteam.steam.authentication.SteamAuthentication
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.License
@@ -27,6 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.future.future
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
@@ -157,6 +163,81 @@ object SteamSession {
         close()
         awaitClose { }
     }.flowOn(Dispatchers.IO)
+
+    /**
+     * What Steam Guard asks for after the password, answered by the sign-in
+     * screen. Steam picks the method from the account's settings.
+     */
+    interface GuardPrompts {
+        /**
+         * Steam sent an approval request to the Steam app. Shown while we wait.
+         * [useCode] submits the Steam Guard code from the app instead (true if
+         * Steam accepted it); null when Steam doesn't offer that.
+         */
+        suspend fun approveInApp(useCode: (suspend (String) -> Boolean)?)
+        suspend fun deviceCode(previousWrong: Boolean): String
+        suspend fun emailCode(emailHint: String, previousWrong: Boolean): String
+    }
+
+    /**
+     * Account-name-and-password sign-in, for players whose Steam app is on this
+     * same device and so can't scan the QR code.
+     *
+     * The password is handed to JavaSteam, which encrypts it with the RSA key
+     * Steam publishes for this account (GetPasswordRSAPublicKey) and sends it
+     * over the encrypted CM connection: the same path the desktop client takes.
+     * It is never stored, logged or sent anywhere else, and the reference is
+     * dropped as soon as Steam has it. The result is the same SteamClient
+     * refresh token the QR sign-in produces.
+     */
+    suspend fun passwordLogin(accountName: String, password: String, prompts: GuardPrompts): QrEvent.Authenticated =
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                val c = connect()
+                var session: CredentialsAuthSession? = null
+                val details = AuthSessionDetails().apply {
+                    username = accountName
+                    this.password = password
+                    deviceFriendlyName = "${Build.MANUFACTURER} ${Build.MODEL} (Balatro)"
+                    persistentSession = true
+                    authenticator = object : IAuthenticator {
+                        override fun acceptDeviceConfirmation() = future {
+                            val s = session
+                            val codeAllowed = s?.allowedConfirmations?.any {
+                                it.confirmationType == EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode
+                            } == true
+                            prompts.approveInApp(if (s != null && codeAllowed) { code -> submitCode(s, code) } else null)
+                            true // keep polling until approved in the app (or a code is accepted)
+                        }
+                        override fun getDeviceCode(previousCodeWasIncorrect: Boolean) =
+                            future { prompts.deviceCode(previousCodeWasIncorrect) }
+                        override fun getEmailCode(email: String?, previousCodeWasIncorrect: Boolean) =
+                            future { prompts.emailCode(email.orEmpty(), previousCodeWasIncorrect) }
+                    }
+                }
+                try {
+                    session = SteamAuthentication(c).beginAuthSessionViaCredentials(details).await()
+                } finally {
+                    details.password = null // Steam has it (or refused it); drop our reference
+                }
+                val result = session!!.pollingWaitForResult().await()
+                QrEvent.Authenticated(result.accountName, result.refreshToken)
+            }
+        }
+
+    /** Sends the Steam Guard code from the app while an approval is pending. */
+    private suspend fun submitCode(s: CredentialsAuthSession, code: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            s.sendSteamGuardCode(code.trim(), EAuthSessionGuardType.k_EAuthSessionGuardType_DeviceCode).await()
+            true
+        } catch (e: Exception) {
+            if (authResult(e) == EResult.TwoFactorCodeMismatch) false else throw e
+        }
+    }
+
+    /** The Steam result behind a sign-in failure, if there is one. */
+    fun authResult(e: Throwable): EResult? =
+        generateSequence(e) { it.cause }.filterIsInstance<AuthenticationException>().firstOrNull()?.result
 
     suspend fun logOn(accountName: String, refreshToken: String, timeoutMs: Long = 15_000): Unit =
         withContext(Dispatchers.IO) { logOnImpl(accountName, refreshToken, timeoutMs) }

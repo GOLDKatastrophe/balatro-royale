@@ -89,6 +89,39 @@ object Ui {
         setOnClickListener { onClick() }
     }
 
+    /**
+     * A text field. Keyboard learning and suggestions are off, so nothing typed
+     * here is remembered by the keyboard; password managers can still fill it.
+     */
+    fun Context.field(hint: String, password: Boolean = false, numeric: Boolean = false) =
+        android.widget.EditText(this).apply {
+            this.hint = hint
+            setTextColor(TEXT)
+            setHintTextColor(TEXT_FAINT)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            isSingleLine = true
+            background = buttonBackground(
+                { rounded(BUTTON, 12f) },
+                { rounded(BUTTON_PRESSED, 12f, 3, GOLD) },
+                12f,
+            )
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            val cls = android.text.InputType.TYPE_CLASS_TEXT
+            inputType = when {
+                password -> cls or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                numeric -> cls or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+                    android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                else -> cls or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            }
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setAutofillHints(when {
+                password -> View.AUTOFILL_HINT_PASSWORD
+                numeric -> "smsOTPCode"
+                else -> View.AUTOFILL_HINT_USERNAME
+            })
+        }
+
     fun Context.secondaryButton(text: String, color: Int = TEXT, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
         setTextColor(color)

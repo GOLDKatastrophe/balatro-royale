@@ -43,7 +43,8 @@
         android:exported="true"
         android:label="Royale"
         android:screenOrientation="${ORIENTATION}"
-        android:theme="@style/Royale.Launcher" >
+        android:theme="@style/Royale.Launcher"
+        android:windowSoftInputMode="adjustResize" >
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />

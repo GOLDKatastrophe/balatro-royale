@@ -1,0 +1,231 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  #stage { position: relative; overflow: hidden; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+// Balatro Royale artwork for SteamGridDB. Original art only: our own cards,
+// crown and swirl, system fonts. ?kind=grid|wide|hero|logo|icon &style=swirl|felt|arcade|noir
+const q = new URLSearchParams(location.search);
+const kind = q.get('kind'), style = q.get('style');
+const SIZES = { grid: [600, 900], wide: [920, 430], hero: [1920, 620], logo: [1280, 520], icon: [512, 512] };
+const [W, H] = SIZES[kind];
+const stage = document.getElementById('stage');
+stage.style.width = W + 'px'; stage.style.height = H + 'px';
+
+// ---- shared pieces -------------------------------------------------------
+const CARD = 'M5.5,0 H36.5 A5.5,5.5 0 0 1 42,5.5 V54.5 A5.5,5.5 0 0 1 36.5,60 H5.5 A5.5,5.5 0 0 1 0,54.5 V5.5 A5.5,5.5 0 0 1 5.5,0 Z';
+function crownPath() { return 'M7,38 L6,19 L14,27 L21,14 L28,27 L36,19 L35,38 Z'; }
+// A face card with our crown (42x60 units), back = blue patterned back.
+function faceCard(id, opts = {}) {
+  const red = opts.red || '#E8424A', blue = opts.blue || '#1E63B8';
+  return `<g>
+    <path d="${CARD}" fill="#FAF6EE"/>
+    <path d="${CARD}" fill="none" stroke="${red}" stroke-width="1.6" transform="translate(3.5,3.5) scale(0.833)"/>
+    <defs><linearGradient id="g${id}" x1="0" y1="12" x2="0" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE07A"/><stop offset="1" stop-color="#E89A10"/></linearGradient></defs>
+    <path d="${crownPath()}" fill="url(#g${id})" stroke="#7A4A00" stroke-width="1.2" stroke-linejoin="round"/>
+    <rect x="7" y="38" width="28" height="6" rx="1.6" fill="url(#g${id})" stroke="#7A4A00" stroke-width="1.2"/>
+    <circle cx="6" cy="17.5" r="2.3" fill="${red}"/><circle cx="36" cy="17.5" r="2.3" fill="${red}"/>
+    <circle cx="21" cy="12.5" r="2.6" fill="${blue}"/><circle cx="21" cy="31" r="2.6" fill="${blue}"/>
+    <circle cx="13" cy="33" r="1.6" fill="${red}"/><circle cx="29" cy="33" r="1.6" fill="${red}"/>
+  </g>`;
+}
+function backCard(id, c1 = '#1E63B8', c2 = '#174C8E') {
+  return `<g>
+    <defs><pattern id="p${id}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="6" height="6" fill="${c1}"/><rect width="3" height="6" fill="${c2}"/></pattern></defs>
+    <path d="${CARD}" fill="url(#p${id})"/>
+    <path d="${CARD}" fill="none" stroke="rgba(255,255,255,.75)" stroke-width="1.6" transform="translate(3.5,3.5) scale(0.833)"/>
+    <circle cx="21" cy="30" r="7" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="1.4"/>
+    <path d="M21,24 L23,29 L28,30 L23,31 L21,36 L19,31 L14,30 L19,29 Z" fill="rgba(255,255,255,.75)"/>
+  </g>`;
+}
+// The icon's two fanned cards, centred on (cx,cy), card height h px.
+function fan(cx, cy, h, opts = {}) {
+  const s = h / 60, id = Math.random().toString(36).slice(2, 7);
+  const sh = opts.shadow === false ? '' : `filter="url(#sh${id})"`;
+  return `<defs><filter id="sh${id}" filterUnits="userSpaceOnUse" x="-120" y="-120" width="240" height="240">
+      <feDropShadow dx="1.5" dy="3" stdDeviation="2.5" flood-color="#000" flood-opacity=".45"/></filter></defs>
+    <g transform="translate(${cx},${cy}) scale(${s})" ${sh}>
+      <g transform="rotate(14) translate(-21,-30) translate(5,1)">${backCard(id + 'b')}</g>
+      <g transform="rotate(-8) translate(-21,-30) translate(-4,0)">${faceCard(id + 'f')}</g>
+    </g>`;
+}
+// Our swirl: a spiral of conic stops, bent by turbulence. Not the game's shader.
+function swirlBg(id, colors, w, h, opts = {}) {
+  const cx = (opts.cx ?? 0.5) * w, cy = (opts.cy ?? 0.5) * h, r = Math.hypot(w, h);
+  return `<defs>
+    <filter id="tw${id}" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="${opts.freq ?? 0.004}" numOctaves="2" seed="${opts.seed ?? 7}"/>
+      <feDisplacementMap in="SourceGraphic" scale="${opts.warp ?? 220}"/>
+      <feGaussianBlur stdDeviation="${opts.blur ?? 6}"/>
+    </filter>
+    <radialGradient id="vg${id}" cx="50%" cy="50%" r="75%">
+      <stop offset=".45" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="${opts.vignette ?? .6}"/></radialGradient>
+  </defs>
+  <foreignObject x="${-0.15*w}" y="${-0.15*h}" width="${w*1.3}" height="${h*1.3}" filter="url(#tw${id})">
+    <div xmlns="http://www.w3.org/1999/xhtml" style="width:100%;height:100%;
+      background:
+        repeating-conic-gradient(from ${opts.angle ?? 0}deg at ${cx + 0.15*w}px ${cy + 0.15*h}px, ${colors.map((c,i)=>`${c} ${i*(360/colors.length/ (opts.arms ?? 3))}deg ${(i+1)*(360/colors.length/(opts.arms ?? 3))}deg`).join(',')});
+      "></div>
+  </foreignObject>
+  <rect width="${w}" height="${h}" fill="url(#vg${id})"/>`;
+}
+function feltBg(id, w, h, base = '#2C6A4E') {
+  return `<defs>
+    <filter id="fn${id}"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="3" seed="3"/>
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .22 0"/></filter>
+    <radialGradient id="fl${id}" cx="50%" cy="42%" r="80%">
+      <stop offset="0" stop-color="${base}"/><stop offset=".7" stop-color="#153C2C"/><stop offset="1" stop-color="#081A12"/></radialGradient>
+  </defs>
+  <rect width="${w}" height="${h}" fill="url(#fl${id})"/>
+  <rect width="${w}" height="${h}" filter="url(#fn${id})"/>`;
+}
+function scanlines(w, h, a = .18) {
+  return `<defs><pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+    <rect width="4" height="2" fill="rgba(0,0,0,${a})"/></pattern></defs>
+    <rect width="${w}" height="${h}" fill="url(#scan)"/>`;
+}
+// Chunky pixel crown on a grid (arcade style).
+function pixelCrown(x, y, px) {
+  const rows = [
+    '..X.....X.....X..',
+    '.XXX...XXX...XXX.',
+    '..X.....X.....X..',
+    '..XX...XXX...XX..',
+    '..XXX.XXXXX.XXX..',
+    '..XXXXXXXXXXXXX..',
+    '..XXXXXXXXXXXXX..',
+    '..XRXXXXBXXXXRX..',
+    '..XXXXXXXXXXXXX..',
+    '.XXXXXXXXXXXXXXX.',
+    '.DDDDDDDDDDDDDDD.',
+  ];
+  let out = '';
+  rows.forEach((r, j) => [...r].forEach((ch, i) => {
+    if (ch === '.') return;
+    const fill = ch === 'R' ? '#FF4D5E' : ch === 'B' ? '#3DA0FF' : ch === 'D' ? '#C97A00' : (j < 3 ? '#FFF1A8' : j < 6 ? '#FFD45A' : '#F2B233');
+    out += `<rect x="${x + i*px}" y="${y + j*px}" width="${px}" height="${px}" fill="${fill}"/>`;
+  }));
+  return out;
+}
+
+// ---- wordmarks -------------------------------------------------------------
+function wordmark(style, x, y, size, opts = {}) {
+  const anchor = opts.anchor || 'middle';
+  const id = Math.random().toString(36).slice(2, 7);
+  if (style === 'swirl') {
+    return `<defs>
+      <linearGradient id="gw${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF4C2"/><stop offset=".5" stop-color="#FFD45A"/><stop offset="1" stop-color="#E08A00"/></linearGradient>
+      <filter id="ws${id}" x="-20%" y="-40%" width="140%" height="180%"><feDropShadow dx="0" dy="${size*.06}" stdDeviation="${size*.05}" flood-color="#1a0010" flood-opacity=".8"/></filter></defs>
+      <g filter="url(#ws${id})" font-family="Bodoni 72, Didot, serif" font-weight="700" text-anchor="${anchor}">
+        <text x="${x}" y="${y}" font-size="${size*.42}" letter-spacing="${size*.16}" fill="#FAF6EE" font-family="Bodoni 72 Smallcaps, Bodoni 72, serif">BALATRO</text>
+        <text x="${x}" y="${y + size*.95}" font-size="${size}" font-style="italic" fill="url(#gw${id})" stroke="#5A2A00" stroke-width="${size*.02}">Royale</text>
+      </g>`;
+  }
+  if (style === 'felt') {
+    return `<defs><filter id="fs${id}" x="-20%" y="-40%" width="140%" height="180%"><feDropShadow dx="0" dy="${size*.05}" stdDeviation="${size*.04}" flood-color="#000" flood-opacity=".7"/></filter></defs>
+      <g filter="url(#fs${id})" font-family="Futura, sans-serif" font-weight="800" text-anchor="${anchor}">
+        <text x="${x}" y="${y}" font-size="${size}" fill="#FAF6EE" letter-spacing="${size*.04}">BALATRO</text>
+        <rect x="${x - size*1.75}" y="${y + size*.18}" width="${size*3.5}" height="${size*.62}" rx="${size*.12}" fill="#E8424A"/>
+        <text x="${x + size*.14}" y="${y + size*.66}" font-size="${size*.46}" fill="#FFFFFF" text-anchor="middle" letter-spacing="${size*.28}">ROYALE</text>
+      </g>`;
+  }
+  if (style === 'arcade') {
+    return `<defs><filter id="ag${id}" x="-20%" y="-50%" width="140%" height="200%">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="${size*.08}" result="b"/>
+        <feFlood flood-color="#FF3D7F" flood-opacity=".7"/><feComposite in2="b" operator="in" result="g"/>
+        <feMerge><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+      <g font-family="Silom, monospace" text-anchor="${anchor}" filter="url(#ag${id})">
+        <text x="${x + size*.06}" y="${y + size*.06}" font-size="${size}" fill="#3A0A2A">BALATRO</text>
+        <text x="${x}" y="${y}" font-size="${size}" fill="#FFD45A" stroke="#5A1A00" stroke-width="${size*.03}">BALATRO</text>
+        <text x="${x + size*.05}" y="${y + size*.95 + size*.05}" font-size="${size*.78}" fill="#0A1A3A">ROYALE</text>
+        <text x="${x}" y="${y + size*.95}" font-size="${size*.78}" fill="#3DA0FF" stroke="#001A40" stroke-width="${size*.025}">ROYALE</text>
+      </g>`;
+  }
+  // noir: minimal, thin gold rule, wide tracking
+  return `<g text-anchor="${anchor}" font-family="Copperplate, serif">
+      <text x="${x}" y="${y}" font-size="${size*.36}" letter-spacing="${size*.32}" fill="#B9B9C6">BALATRO</text>
+      <text x="${x}" y="${y + size*.92}" font-size="${size}" letter-spacing="${size*.12}" fill="#F3C969" font-weight="700">ROYALE</text>
+      <rect x="${anchor==='middle' ? x - size*1.7 : x}" y="${y + size*1.15}" width="${size*3.4}" height="${Math.max(2, size*.025)}" fill="#F3C969" opacity=".7"/>
+    </g>`;
+}
+
+// ---- compositions -------------------------------------------------------------
+const PAL = {
+  swirl: ['#E8424A', '#7A2E6E', '#1E63B8', '#3A1450'],
+  swirlB: ['#2C6A4E', '#1E63B8', '#153C2C', '#5A2E86'],
+};
+function bgFor(st, w, h, extra = {}) {
+  const sx = (extra.sun ?? .5) * w;
+  if (st === 'swirl') return `<rect width="${w}" height="${h}" fill="#2A1838"/>` + swirlBg('s', PAL.swirl, w, h, extra);
+  if (st === 'felt') return feltBg('f', w, h);
+  if (st === 'arcade') return `<rect width="${w}" height="${h}" fill="#0B0820"/>` +
+      `<defs><linearGradient id="hz" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1A0B3A"/><stop offset=".62" stop-color="#3A0F4F"/><stop offset=".62" stop-color="#12052A"/><stop offset="1" stop-color="#05020F"/></linearGradient>
+       <pattern id="grid" width="${w/16}" height="${h/18}" patternUnits="userSpaceOnUse"><path d="M0,0 V${h} M0,0 H${w}" stroke="#FF3D7F" stroke-opacity=".35" stroke-width="2" fill="none"/></pattern></defs>
+       <rect width="${w}" height="${h}" fill="url(#hz)"/>
+
+       <defs><linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD45A"/><stop offset="1" stop-color="#FF3D7F"/></linearGradient>
+         <mask id="sunm"><rect width="${w}" height="${h}" fill="#fff"/>${[0,1,2,3,4].map(i=>`<rect x="0" y="${h*.62 - Math.min(w,h)*.26*(0.1+i*0.12)}" width="${w}" height="${Math.min(w,h)*.012*(i+1)}" fill="#000"/>`).join('')}</mask></defs>
+       <circle cx="${sx}" cy="${h*.5}" r="${Math.min(w,h)*.26}" fill="url(#sun)" opacity=".55" mask="url(#sunm)"/>
+       <g transform="translate(0,${h*.62})"><rect width="${w}" height="${h*.38}" fill="#12052A"/><rect width="${w}" height="${h*.38}" fill="url(#grid)" transform="skewX(0)"/></g>` ;
+  // noir
+  return `<rect width="${w}" height="${h}" fill="#050507"/>` + swirlBg('n', ['#16141C', '#0A0A0E', '#221A10'], w, h, { vignette: .85, warp: 160, arms: 2 });
+}
+
+let svg = '';
+const w = W, h = H;
+if (kind === 'logo') {
+  // Transparent: wordmark plus emblem.
+  if (style === 'swirl') svg = fan(w*.5, h*.25, h*.36) + wordmark('swirl', w*.5, h*.6, h*.3);
+  else if (style === 'felt') svg = fan(w*.17, h*.5, h*.62) + wordmark('felt', w*.6, h*.47, h*.24);
+  else if (style === 'arcade') svg = pixelCrown(w*.5 - 17*9, h*.02, 18) + wordmark('arcade', w*.5, h*.62, h*.24);
+  else svg = `<g transform="translate(${w*.5 - 21*3.2},${h*-.02}) scale(3.2)"><path d="${crownPath()}" fill="#F3C969"/></g>` + wordmark('noir', w*.5, h*.5, h*.28);
+} else if (kind === 'icon') {
+  if (style === 'swirl') svg = bgFor('swirl', w, h, { warp: 160 }) + fan(w*.5, h*.53, h*.6);
+  else if (style === 'felt') svg = feltBg('f', w, h) + `<circle cx="${w/2}" cy="${h/2}" r="${w*.4}" fill="none" stroke="#FFD45A" stroke-width="${w*.012}" stroke-dasharray="${w*.04} ${w*.025}" opacity=".7"/>` + fan(w*.5, h*.52, h*.56);
+  else if (style === 'arcade') svg = `<rect width="${w}" height="${h}" fill="#0B0820"/><rect x="${w*.04}" y="${h*.04}" width="${w*.92}" height="${h*.92}" fill="none" stroke="#FF3D7F" stroke-width="${w*.02}"/>` + pixelCrown(w*.5 - 17*11, h*.17, 22) + `<text x="${w/2}" y="${h*.86}" font-family="Silom" font-size="${h*.13}" fill="#3DA0FF" text-anchor="middle">ROYALE</text>` + scanlines(w, h, .22);
+  else svg = `<rect width="${w}" height="${h}" fill="#08080B"/><rect x="${w*.08}" y="${h*.08}" width="${w*.84}" height="${h*.84}" rx="${w*.06}" fill="none" stroke="#F3C969" stroke-width="${w*.008}" opacity=".6"/>` +
+      `<text x="${w/2}" y="${h*.66}" font-family="Bodoni 72, serif" font-style="italic" font-weight="700" font-size="${h*.5}" fill="#F3C969" text-anchor="middle">R</text>` +
+      `<g transform="translate(${w*.5 - 21*2.2},${h*.12}) scale(2.2)"><path d="${crownPath()}" fill="#F3C969"/></g>`;
+} else {
+  // grid (600x900), wide (920x430), hero (1920x620, no text: logos go on top)
+  const portrait = kind === 'grid', hero = kind === 'hero';
+  if (style === 'swirl') {
+    svg = bgFor('swirl', w, h, { cx: hero ? .72 : .5, cy: portrait ? .42 : .5, warp: hero ? 320 : 220 });
+    if (hero) svg += fan(w*.74, h*.52, h*.62);
+    else if (portrait) svg += fan(w*.5, h*.38, h*.32) + wordmark('swirl', w*.5, h*.7, w*.17);
+    else svg += fan(w*.24, h*.5, h*.62) + wordmark('swirl', w*.64, h*.42, h*.2);
+  } else if (style === 'felt') {
+    svg = feltBg('f', w, h);
+    // scattered chips around the cards
+    const chip = (x, y, r, c) => `<g><circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><circle cx="${x}" cy="${y}" r="${r*.78}" fill="none" stroke="#fff" stroke-width="${r*.16}" stroke-dasharray="${r*.35} ${r*.35}"/><circle cx="${x}" cy="${y}" r="${r*.5}" fill="${c}" stroke="rgba(0,0,0,.25)" stroke-width="${r*.05}"/></g>`;
+    if (hero) svg += chip(w*.58, h*.78, h*.09, '#E8424A') + chip(w*.9, h*.22, h*.07, '#1E63B8') + chip(w*.86, h*.82, h*.06, '#FFD45A') + fan(w*.75, h*.5, h*.66);
+    else if (portrait) svg += chip(w*.18, h*.16, w*.07, '#1E63B8') + chip(w*.82, h*.5, w*.06, '#E8424A') + chip(w*.2, h*.55, w*.045, '#FFD45A') + fan(w*.5, h*.34, h*.3) + wordmark('felt', w*.5, h*.72, w*.15);
+    else svg += chip(w*.08, h*.82, h*.09, '#E8424A') + chip(w*.4, h*.12, h*.06, '#FFD45A') + fan(w*.22, h*.5, h*.62) + wordmark('felt', w*.63, h*.45, h*.15);
+  } else if (style === 'arcade') {
+    svg = bgFor('arcade', w, h, { sun: hero ? .74 : portrait ? .5 : .22 });
+    const px = hero ? 22 : portrait ? 22 : 15;
+    if (hero) svg += pixelCrown(w*.74 - 17*px/2, h*.18, px);
+    else if (portrait) svg += pixelCrown(w*.5 - 17*px/2, h*.14, px) + wordmark('arcade', w*.5, h*.6, w*.15);
+    else svg += pixelCrown(w*.22 - 17*px/2, h*.28, px) + wordmark('arcade', w*.64, h*.45, h*.17);
+    svg += scanlines(w, h);
+  } else {
+    svg = bgFor('noir', w, h);
+    if (hero) svg += fan(w*.78, h*.52, h*.5);
+    else if (portrait) svg += fan(w*.5, h*.3, h*.22) + wordmark('noir', w*.5, h*.62, w*.14);
+    else svg += wordmark('noir', w*.5, h*.4, h*.2);
+  }
+}
+stage.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${svg}</svg>`;
+</script>
+</body>
+</html>

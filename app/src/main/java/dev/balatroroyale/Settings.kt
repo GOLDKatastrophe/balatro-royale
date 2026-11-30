@@ -32,8 +32,15 @@ class Settings(context: Context) {
     var movingBackground by bool("moving_background", true)
 
     // Second-screen panel look.
-    var panelSize by int("panel_size", 1)          // index into PANEL_SIZES
-    var panelAccent by int("panel_accent", 0)      // index into PANEL_ACCENTS (0: each section its own colour)
+    /**
+     * Index into [LARGER_TEXT]. Stored in the old "panel_size" key
+     * (0 Small, 1 Normal, 2 Large, 3 Extra large); Small became Normal.
+     */
+    var panelLarger: Int
+        get() = (prefs.getInt("panel_size", 1) - 1).coerceIn(0, LARGER_TEXT.size - 1)
+        set(v) { prefs.edit().putInt("panel_size", v + 1).apply() }
+    /** Poker hands as the panel shows them: Extra large text always uses Compact. */
+    val panelHandsShown get() = if (panelLarger >= LARGER_EXTRA && panelHands == HANDS_FULL) HANDS_COMPACT else panelHands
     var panelHands by int("panel_hands_mode", 1)   // index into PANEL_HANDS
     var panelDescriptions by bool("panel_descriptions", true)
     var panelDim by bool("panel_dim", false)
@@ -78,10 +85,9 @@ class Settings(context: Context) {
         const val HANDS_FULL = 0
         const val HANDS_COMPACT = 1
         const val HANDS_OFF = 2
-        val PANEL_SIZES = listOf("Small" to 0.85f, "Normal" to 1f, "Large" to 1.2f, "Extra large" to 1.4f)
-        val PANEL_ACCENTS = listOf(
-            "Mixed" to 0, "Gold" to Ui.GOLD, "Red" to Ui.RED, "Blue" to Ui.BLUE,
-            "Green" to Ui.GREEN, "Purple" to 0xFFC786FF.toInt(), "White" to 0xFFFFFFFF.toInt(),
-        )
+        /** Accessibility: second-screen text size. From Large the draw pile is hidden. */
+        val LARGER_TEXT = listOf("Off" to 1f, "Large" to 1.2f, "Extra large" to 1.4f)
+        const val LARGER_LARGE = 1
+        const val LARGER_EXTRA = 2
     }
 }

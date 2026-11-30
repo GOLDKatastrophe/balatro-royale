@@ -43,8 +43,8 @@ import org.json.JSONObject
 
 /**
  * The second screen on dual-screen devices (the AYN Thor's lower display):
- * run info (blind, score, money, poker hand levels, jokers and consumables
- * with their descriptions) and launcher tools (pause, sync, speed, quit).
+ * run info (ante, hands, money, poker hand levels, jokers and consumables
+ * with their descriptions) and a corner menu (Steam Cloud status, sync, speed, quit).
  *
  * The game patch sends a JSON snapshot of the run over UDP on loopback to
  * the port this panel writes to save/Balatro/royale_companion_port; the
@@ -170,9 +170,6 @@ class CompanionPanel(private val activity: Activity) {
 
     private inner class Screen(display: Display) : Presentation(activity, display) {
         private val look = Settings(activity)
-        /** The chosen accent, or null for each section's own colour. */
-        private val accent: Int? = Settings.PANEL_ACCENTS.getOrNull(look.panelAccent)?.second?.takeIf { it != 0 }
-        private fun accentOr(c: Int) = accent ?: c
 
         /**
          * The panel's own context, scaled up: the Thor's lower screen is small
@@ -182,21 +179,40 @@ class CompanionPanel(private val activity: Activity) {
         private val ui: Context by lazy {
             val base = getContext()
             val cfg = android.content.res.Configuration(base.resources.configuration)
-            val size = Settings.PANEL_SIZES.getOrNull(look.panelSize)?.second ?: 1f
+            val size = Settings.LARGER_TEXT[look.panelLarger].second
             cfg.densityDpi = (cfg.densityDpi * scaleFor(base.resources.displayMetrics) * size).toInt()
             android.view.ContextThemeWrapper(base, base.theme).apply { applyOverrideConfiguration(cfg) }
         }
 
         private lateinit var header: LinearLayout
+        /** Vouchers along the bottom, from the left: they change least often. */
+        private lateinit var voucherRow: FlowRow
+        private var morePill: TextView? = null
         private lateinit var leftCol: LinearLayout
         private lateinit var rightCol: LinearLayout
-        private lateinit var status: TextView
+        private lateinit var cloudStatus: TextView
+        /** The pop-up behind the corner button: cloud status, Sync now, speed, quit. */
+        private lateinit var menu: View
         private lateinit var speedButton: TextView
         private lateinit var quitButton: TextView
         private var dim: View? = null
         private var crt: CrtOverlay? = null
         private var swirl: SwirlView? = null
         private var cardColumns = 1
+        private lateinit var columns: View
+        private var leftScroll: View? = null
+        private var rightScroll: View? = null
+        /**
+         * Text grows to fill the panel while there's room (early in a run)
+         * and shrinks back as cards arrive: 1 = normal, [FILL_MIN] to [FILL_START].
+         */
+        private var fill = 1f
+        /** Each column sizes on its own: [fill] for the hands column, then the cards column. */
+        private val fills = FILL_START.copyOf()
+        /** The draw pile's own size on top of its column's: it gives way once the column's text is as small as it goes. */
+        private var gridScale = 1f
+        /** Per column, a fill that overflowed for the current snapshot; don't grow back to it. */
+        private val ceilings = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE)
         private var lastChange = System.currentTimeMillis()
         private val dimCheck = object : Runnable {
             override fun run() {
@@ -225,31 +241,39 @@ class CompanionPanel(private val activity: Activity) {
             header = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             leftCol = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             rightCol = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-            status = text("", 12f, Ui.TEXT_FAINT).apply { gravity = Gravity.CENTER }
+            voucherRow = FlowRow(c, c.dp(5), c.dp(3), maxRows = 2, centred = false).apply {
+                visibility = View.GONE
+                // Ends clear of the corner menu button.
+                setPadding(0, c.dp(6), c.dp(46), 0)
+            }
 
+            // Room at the end to scroll past the corner menu button.
             fun scroll(child: View) = ScrollView(c).apply {
                 isVerticalScrollBarEnabled = false
+                clipToPadding = false
+                setPadding(0, 0, 0, c.dp(34))
                 addView(child)
             }
             // Cards per row follow the width the card column really gets
-            // (about 100 dp per card, up to 3), so a smaller text size or a
-            // bigger second screen fits more side by side.
+            // (at least 130 dp per card, up to [CARDS_PER_ROW]).
             rightCol.addOnLayoutChangeListener { v, l, _, r, _, ol, _, or_, _ ->
                 if (r - l == or_ - ol) return@addOnLayoutChangeListener
                 val cols = ((r - l) / c.resources.displayMetrics.density / CARD_MIN_DP).toInt().coerceIn(1, 3)
                 if (cols != cardColumns) { cardColumns = cols; v.post { render() } }
             }
             val metrics = c.resources.displayMetrics
-            val handsMode = look.panelHands
+            val handsMode = look.panelHandsShown
             val compact = handsMode == Settings.HANDS_COMPACT
-            val columns: View = if (handsMode == Settings.HANDS_OFF) {
-                scroll(rightCol)
+            columns = if (handsMode == Settings.HANDS_OFF) {
+                scroll(rightCol).also { rightScroll = it }
             } else if (metrics.widthPixels >= metrics.heightPixels) {
                 // Landscape (the Thor's lower screen): hands beside cards.
                 LinearLayout(c).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    addView(scroll(leftCol), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { marginEnd = c.dp(8) })
-                    addView(scroll(rightCol), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+                    // Fills the screen so the draw pile can take the spare height;
+                    // no room kept for the menu button, which is on the right.
+                    addView(scroll(leftCol).also { leftScroll = it; (it as ScrollView).isFillViewport = true; it.setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { marginEnd = c.dp(8) })
+                    addView(scroll(rightCol).also { rightScroll = it }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
                 }
             } else {
                 // Portrait second screens: one scrolling column, cards first.
@@ -262,27 +286,48 @@ class CompanionPanel(private val activity: Activity) {
 
             speedButton = c.secondaryButton("Speed") { cycleSpeed() }
             quitButton = c.secondaryButton("Quit to launcher", Ui.RED) { quit() }
-            val tools = LinearLayout(c).apply {
-                orientation = LinearLayout.HORIZONTAL
-                for ((i, b) in listOf(
-                    c.secondaryButton("Pause", Ui.GOLD) { send("pause") },
-                    c.secondaryButton("Sync now", Ui.BLUE) {
-                        SyncReceiver.requestPush(activity, 0, true)
-                        note = "Syncing with Steam Cloud…"
-                        render()
-                    },
-                    speedButton,
-                    quitButton,
-                ).withIndex()) {
+            val syncButton = c.secondaryButton("Sync now", Ui.BLUE) {
+                SyncReceiver.requestPush(activity, 0, true)
+                note = "Syncing with Steam Cloud…"
+                render()
+            }
+            cloudStatus = text("", 12f, Ui.TEXT_DIM).apply {
+                maxLines = 2
+                setPadding(c.dp(4), 0, c.dp(4), c.dp(6))
+            }
+            val card = LinearLayout(c).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(c.dp(10), c.dp(10), c.dp(10), c.dp(10))
+                background = GradientDrawable().apply {
+                    cornerRadius = c.dp(14).toFloat()
+                    setColor(0xF2141A2E.toInt())
+                    setStroke(c.dp(1), 0x33FFFFFF)
+                }
+                isClickable = true // taps on the card don't close it
+                addView(cloudStatus)
+                for (b in listOf(syncButton, speedButton, quitButton)) {
                     b.isFocusable = false
                     b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    b.maxLines = 1
-                    b.setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, TypedValue.COMPLEX_UNIT_SP)
-                    b.setPadding(c.dp(6), c.dp(10), c.dp(6), c.dp(10))
-                    addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, if (i == 3) 1.4f else 1f).apply {
-                        if (i > 0) marginStart = c.dp(6)
+                    b.setPadding(c.dp(14), c.dp(9), c.dp(14), c.dp(9))
+                    addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = c.dp(6)
                     })
                 }
+            }
+            menu = FrameLayout(c).apply {
+                visibility = View.GONE
+                setBackgroundColor(0x66000000)
+                isClickable = true
+                setOnClickListener { showMenu(false) }
+                addView(card, FrameLayout.LayoutParams(c.dp(220), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                    setMargins(0, 0, c.dp(10), c.dp(54))
+                })
+            }
+            val menuButton = c.secondaryButton("\u22EF", Ui.TEXT) { showMenu(menu.visibility != View.VISIBLE) }.apply {
+                isFocusable = false
+                contentDescription = "Menu"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                setPadding(0, 0, 0, 0)
             }
 
             val content = LinearLayout(c).apply {
@@ -300,9 +345,10 @@ class CompanionPanel(private val activity: Activity) {
                     insets
                 }
                 addView(header)
-                addView(columns, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = c.dp(6) })
-                addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) })
-                addView(tools, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(4) })
+                addView(columns, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+                addView(voucherRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                // After each layout: grow or shrink the text to fit (see [fill]).
+                viewTreeObserver.addOnGlobalLayoutListener { fit() }
             }
             setContentView(FrameLayout(c).apply {
                 // A few frames a second is plenty for a slow swirl on a screen
@@ -312,6 +358,10 @@ class CompanionPanel(private val activity: Activity) {
                 addView(View(c).apply { setBackgroundColor(0x33000000) })
                 addView(content)
                 if (look.panelCrt) addView(CrtOverlay(c).also { crt = it })
+                addView(menu)
+                addView(menuButton, FrameLayout.LayoutParams(c.dp(40), c.dp(40), Gravity.BOTTOM or Gravity.END).apply {
+                    setMargins(0, 0, c.dp(10), c.dp(10))
+                })
                 if (look.panelDim) {
                     // Covers the panel when dimmed; the first tap only wakes it.
                     dim = View(c).apply {
@@ -333,6 +383,12 @@ class CompanionPanel(private val activity: Activity) {
             super.onStop()
         }
 
+        private fun showMenu(show: Boolean) {
+            menu.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show && quitArmed) { main.removeCallbacks(disarm); disarm.run() }
+            if (show) render()
+        }
+
         private fun speeds() = listOf(0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
         private fun speedLabel(v: Double) = if (v == Math.floor(v)) "${v.toInt()}" else "$v"
 
@@ -347,7 +403,7 @@ class CompanionPanel(private val activity: Activity) {
         private fun quit() {
             if (!quitArmed) {
                 quitArmed = true
-                quitButton.text = "Tap again to quit"
+                quitButton.text = "Tap again"
                 main.postDelayed(disarm, 3000)
                 return
             }
@@ -363,30 +419,140 @@ class CompanionPanel(private val activity: Activity) {
             speedButton.text = "Speed ${speedLabel(snap?.optDouble("speed", 1.0) ?: 1.0)}×"
             val last = SyncStatus.lastOk(activity)
             val now = System.currentTimeMillis()
-            status.text = note ?: Mods.cloudNote(activity) ?: when {
-                last <= 0 -> ""
+            val cloud = note ?: Mods.cloudNote(activity) ?: when {
+                last <= 0 -> "Steam Cloud: not synced yet"
                 now - last < DateUtils.MINUTE_IN_MILLIS -> "Steam Cloud: synced just now"
-                else -> "Steam Cloud: last synced " + DateUtils.getRelativeTimeSpanString(last, now, DateUtils.MINUTE_IN_MILLIS)
+                else -> "Steam Cloud: synced " + DateUtils.getRelativeTimeSpanString(last, now, DateUtils.MINUTE_IN_MILLIS)
             }
+            cloudStatus.text = cloud
+            cloudStatus.setTextColor(if (cloud.contains("unreachable")) Ui.RED else Ui.TEXT_DIM)
             header.removeAllViews(); leftCol.removeAllViews(); rightCol.removeAllViews()
-            if (snap == null || snap.optString("stage") != "run") {
+            val idle = snap == null || snap.optString("stage") != "run"
+            // Idle: the message in the middle of the screen; in a run the
+            // header is empty and the columns take the whole panel.
+            columns.visibility = if (idle) View.GONE else View.VISIBLE
+            header.gravity = Gravity.CENTER
+            header.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                if (idle) 0 else ViewGroup.LayoutParams.WRAP_CONTENT, if (idle) 1f else 0f)
+            if (idle) {
+                voucherRow.visibility = View.GONE
+                fill = 1f; FILL_START.copyInto(fills)
                 renderIdle(snap)
                 return
             }
-            renderHeader(snap)
+            // The hands column's text size, unless it shares the cards' scroll.
+            fill = if (leftScroll != null) fills[0] else fills[1]
             renderHands(snap.optJSONArray("hands"), snap.optInt("royal_flushes"))
-            renderCards("Jokers", snap.optJSONArray("jokers"), snap.optInt("joker_limit", 5), Ui.BLUE)
-            renderCards("Consumables", snap.optJSONArray("consumables"), snap.optInt("consumable_limit", 2), 0xFFC786FF.toInt())
-            val vouchers = snap.optJSONArray("vouchers")
-            if (vouchers != null && vouchers.length() > 0) {
-                rightCol.addView(title("Vouchers", Ui.GREEN))
-                rightCol.addView(text((0 until vouchers.length()).joinToString(" · ") { vouchers.optString(it) }, 12f, Ui.TEXT_DIM))
+            renderDraw(snap.optJSONArray("draw"))
+            fill = fills[1]
+            renderCards(snap.optJSONArray("jokers"), snap.optInt("joker_limit", 5), null)
+            renderCards(snap.optJSONArray("consumables"), snap.optInt("consumable_limit", 2), CONSUMABLE, gap = true)
+            renderVouchers(snap.optJSONArray("vouchers"))
+        }
+
+        /**
+         * Vouchers along the bottom as pills, names only, from the left and
+         * wrapping, at most 2 rows ("+N more" past that). Owning both tiers
+         * shows one pill ("Grabber II"). Nothing at all when there are none.
+         */
+        private fun renderVouchers(vouchers: JSONArray?) {
+            val c = ui
+            voucherRow.removeAllViews()
+            // "v_grabber|Grabber"; older patches sent just the name.
+            val owned = (0 until (vouchers?.length() ?: 0)).map { vouchers!!.optString(it).split('|', limit = 2) }
+                .associate { if (it.size == 2) it[0] to it[1] else it[0] to it[0] }
+            val shown = mutableListOf<String>()
+            val done = HashSet<String>()
+            for ((key, name) in owned) {
+                if (key in done) continue
+                val tier = VOUCHERS.firstOrNull { key == it.base || key == it.upgrade }
+                if (tier != null && tier.base in owned && tier.upgrade in owned) {
+                    done += tier.base; done += tier.upgrade
+                    shown += "${owned[tier.base]} II"
+                } else shown += name
+            }
+            for (label in shown) {
+                val name = SpannableStringBuilder(label)
+                name.setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                name.setSpan(ForegroundColorSpan(Ui.TEXT), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                voucherRow.addView(pill(c, name))
+            }
+            // One "+N more" pill kept across renders: its count is only set when it changes.
+            if (shown.isNotEmpty()) voucherRow.addView(morePill ?: pill(c, "+0 more").also { morePill = it })
+            voucherRow.more = morePill.takeIf { shown.isNotEmpty() }
+            voucherRow.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
+        }
+
+        private fun pill(c: Context, label: CharSequence) = TextView(c).apply {
+            text = label
+            setTextColor(Ui.TEXT_DIM)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            maxLines = 1
+            setPadding(c.dp(8), c.dp(2), c.dp(8), c.dp(2))
+            background = GradientDrawable().apply {
+                cornerRadius = c.dp(20).toFloat()
+                setColor(0x1FFFFFFF)
+                setStroke(c.dp(1), 0x22FFFFFF)
+            }
+        }
+
+        private var fitFor: String? = null
+        /** A resize is waiting for its render; measuring now would see the old sizes. */
+        private var refitting = false
+
+        /**
+         * Grows each column's text while it has room to spare and shrinks it
+         * when it overflows, so a full hands column doesn't shrink the jokers.
+         * A size that overflowed isn't tried again until the game sends
+         * something new.
+         */
+        private fun fit() {
+            val r = rightScroll
+            if (refitting || columns.visibility != View.VISIBLE || r == null || r.height == 0) return
+            if (fitFor != lastRaw) { fitFor = lastRaw; ceilings.fill(Float.MAX_VALUE); gridScale = 1f }
+            fun used(col: ViewGroup, scroll: View): Float {
+                // What the content needs: the draw pile's stretch doesn't count.
+                var h = 0
+                for (i in 0 until col.childCount) {
+                    val v = col.getChildAt(i)
+                    if (v.visibility == View.GONE) continue
+                    val lp = v.layoutParams as? ViewGroup.MarginLayoutParams
+                    h += (if (v is DeckGrid) v.natural else v.height) + (lp?.topMargin ?: 0) + (lp?.bottomMargin ?: 0)
+                }
+                return h.toFloat() / (scroll.height - scroll.paddingTop - scroll.paddingBottom).coerceAtLeast(1)
+            }
+            val step = 0.05f
+            var changed = false
+            for ((i, pair) in listOf(leftCol to leftScroll, rightCol to r).withIndex()) {
+                val scroll = pair.second ?: continue
+                val need = used(pair.first, scroll)
+                val f = fills[i]
+                val hasGrid = (0 until pair.first.childCount).any { pair.first.getChildAt(it) is DeckGrid }
+                if (hasGrid && need > 1f && f <= FILL_MIN + 0.001f && gridScale > GRID_MIN) {
+                    gridScale = maxOf(GRID_MIN, gridScale - step)
+                    changed = true
+                    continue
+                }
+                fills[i] = when {
+                    need > 1f && f > FILL_MIN -> { ceilings[i] = f; maxOf(FILL_MIN, f - step) }
+                    need * (f + step) / f < 0.92f && f + step <= minOf(FILL_START[i], ceilings[i]) + 0.001f -> f + step
+                    else -> f
+                }
+                if (fills[i] != f) changed = true
+            }
+            if (changed) {
+                refitting = true
+                main.post { refitting = false; render() }
             }
         }
 
         private fun renderIdle(snap: JSONObject?) {
             val c = ui
-            header.addView(text("Balatro Royale", 26f, accentOr(Ui.GOLD), bold = true).apply { gravity = Gravity.CENTER })
+            header.addView(android.widget.ImageView(c).apply {
+                setImageDrawable(runCatching { activity.packageManager.getApplicationIcon(activity.packageName) }.getOrNull())
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(c.dp(72), c.dp(72)).apply { bottomMargin = c.dp(10); gravity = Gravity.CENTER_HORIZONTAL })
+            header.addView(text("Balatro Royale", 26f, Ui.GOLD, bold = true).apply { gravity = Gravity.CENTER })
             val msg = when {
                 snap == null -> "Waiting for the game…"
                 snap.optString("stage") == "error" -> "Run info unavailable: ${snap.optString("error")}"
@@ -398,69 +564,28 @@ class CompanionPanel(private val activity: Activity) {
             })
         }
 
-        /**
-         * One line of run details. The blind only appears while one is being
-         * played (score / target, plus the boss's name), and money sits at
-         * the end of the same line.
-         */
-        private fun renderHeader(s: JSONObject) {
-            val c = ui
-            val blind = s.optJSONObject("blind")
-            val stats = SpannableStringBuilder()
-            fun stat(label: String, value: String, color: Int) {
-                if (stats.isNotEmpty()) stats.append("   ")
-                if (label.isNotEmpty()) stats.append("$label ", ForegroundColorSpan(Ui.TEXT_FAINT), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                stats.append(value, ForegroundColorSpan(color), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        /** What's left to draw: how many of each card, by rank and suit (see [DeckGrid]). */
+        private fun renderDraw(draw: JSONArray?) {
+            // Large text and up: no room for the grid and its rows.
+            if (draw == null || look.panelLarger >= Settings.LARGER_LARGE) return
+            val counts = HashMap<String, Int>()
+            for (i in 0 until draw.length()) {
+                // "S14|glass|Red|foil" (enhancement, seal, edition); older patches sent just "S14".
+                val card = draw.optString(i).substringBefore('|')
+                if (card != "X") counts[card] = (counts[card] ?: 0) + 1
             }
-            if (blind != null) {
-                val name = blind.optString("name")
-                if (blind.optBoolean("boss") && name.isNotEmpty()) {
-                    val color = parseColor(blind.optString("colour")) ?: Ui.RED
-                    val start = stats.length
-                    stats.append(" $name ")
-                    stats.setSpan(BackgroundColorSpan(color), start, stats.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    stats.setSpan(ForegroundColorSpan(Color.WHITE), start, stats.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
-                stat("Score", "${num(s.opt("chips"))}/${num(blind.opt("chips"))}", Color.WHITE)
-            }
-            stat("Ante", "${s.optInt("ante")}/${s.optInt("win_ante", 8)}", Color.WHITE)
-            stat("Round", "${s.optInt("round")}", Color.WHITE)
-            stat("Hands", "${s.optInt("hands_left")}", CHIPS)
-            stat("Discards", "${s.optInt("discards_left")}", MULT)
-            stat("Deck", "${s.optInt("deck")}/${s.optInt("deck_total")}", Color.WHITE)
-            stat("", "$" + num(s.opt("dollars")), Ui.GOLD)
-            header.addView(TextView(c).apply {
-                text = stats
-                typeface = Typeface.DEFAULT_BOLD
-                maxLines = 1
-                // Shrinks to fit rather than wrapping when the score gets long.
-                setAutoSizeTextTypeUniformWithConfiguration(9, 15, 1, TypedValue.COMPLEX_UNIT_SP)
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, c.dp(22)))
+            val col = if (look.panelHandsShown == Settings.HANDS_OFF) rightCol else leftCol
+            // Takes whatever height the column has spare (see [DeckGrid]).
+            col.addView(DeckGrid(ui, counts, fill * gridScale), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = ui.dp(8) })
         }
 
         private fun renderHands(hands: JSONArray?, royals: Int = 0) {
-            if (look.panelHands == Settings.HANDS_OFF) return
-            val compact = look.panelHands == Settings.HANDS_COMPACT
-            leftCol.addView(title("Poker hands", Ui.GOLD))
+            if (look.panelHandsShown == Settings.HANDS_OFF) return
+            val compact = look.panelHandsShown == Settings.HANDS_COMPACT
+            // No title or column labels: chips x mult and the played count explain themselves.
             if (hands == null) return
-            val star = accentOr(Ui.GOLD)
+            val star = Ui.GOLD
             val c = ui
-            // Column labels, lined up with the rows below.
-            leftCol.addView(LinearLayout(c).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(c.dp(4), 0, c.dp(4), c.dp(1))
-                addView(text("Lvl", 9f, Ui.TEXT_FAINT).apply { minWidth = c.dp(16) })
-                addView(text("Hand", 9f, Ui.TEXT_FAINT), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                addView(text("Played", 9f, Ui.TEXT_FAINT).apply {
-                    gravity = Gravity.END
-                    minWidth = c.dp(34)
-                    setPadding(0, 0, c.dp(6), 0)
-                })
-                if (!compact) addView(text("Chips × Mult", 9f, Ui.TEXT_FAINT).apply {
-                    gravity = Gravity.CENTER
-                    minWidth = c.dp(66)
-                })
-            })
             val mostPlayed = (0 until hands.length()).mapNotNull { hands.optJSONObject(it) }
                 .maxByOrNull { it.optInt("played") }?.takeIf { it.optInt("played") > 0 }?.optString("name")
             // The game scores a royal flush as a Straight Flush; once one has
@@ -513,25 +638,24 @@ class CompanionPanel(private val activity: Activity) {
             }
         }
 
-        private fun renderCards(label: String, list: JSONArray?, limit: Int, accent: Int) {
+        /**
+         * Jokers or consumables, with no title: open slots show as a dashed
+         * "+N" tile after the cards, and consumables have a purple [edge].
+         */
+        private fun renderCards(list: JSONArray?, limit: Int, edge: Int?, gap: Boolean = false) {
             val count = list?.length() ?: 0
-            rightCol.addView(title("$label  $count/$limit", accent))
-            if (list == null || count == 0) {
-                rightCol.addView(text("None", 12f, Ui.TEXT_FAINT).apply { setPadding(ui.dp(4), 0, 0, ui.dp(4)) })
-                return
-            }
             val c = ui
             val boxes = mutableListOf<View>()
             for (i in 0 until count) {
-                val card = list.optJSONObject(i) ?: continue
+                val card = list!!.optJSONObject(i) ?: continue
                 val box = LinearLayout(c).apply {
                     orientation = LinearLayout.VERTICAL
                     background = GradientDrawable().apply {
                         cornerRadius = c.dp(8).toFloat()
                         setColor(0x1AFFFFFF)
-                        setStroke(c.dp(1), if (card.optBoolean("debuffed")) Ui.RED else 0x22FFFFFF)
+                        setStroke(c.dp(1), if (card.optBoolean("debuffed")) Ui.RED else edge?.let { it and 0x99FFFFFF.toInt() } ?: 0x22FFFFFF)
                     }
-                    setPadding(c.dp(8), c.dp(4), c.dp(8), c.dp(5))
+                    setPadding(c.dp(6), c.dp(4), c.dp(6), c.dp(5))
                 }
                 val name = SpannableStringBuilder(card.optString("name"))
                 val edition = card.optString("edition").takeIf { it.isNotEmpty() && it != "false" }
@@ -542,28 +666,46 @@ class CompanionPanel(private val activity: Activity) {
                 if (card.optBoolean("debuffed")) {
                     name.append("  Debuffed", ForegroundColorSpan(Ui.RED), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                box.addView(TextView(c).apply {
-                    text = name
-                    setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                    typeface = Typeface.DEFAULT_BOLD
-                })
+                // Name and description on the same line: the bold name already
+                // sets it apart, and the card stays short.
+                name.setSpan(ForegroundColorSpan(Color.WHITE), 0, card.optString("name").length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                name.setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                name.setSpan(android.text.style.RelativeSizeSpan(13f / 11.5f), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val desc = card.optJSONArray("desc")
-                if (desc != null && look.panelDescriptions) box.addView(TextView(c).apply {
-                    text = description(desc)
+                if (desc != null && look.panelDescriptions) {
+                    val d = SpannableStringBuilder(description(desc))
+                    for (i in d.indices) if (d[i] == '\n') d.replace(i, i + 1, " ")
+                    name.append("   ").append(d)
+                }
+                box.addView(WholeWordText(c).apply {
+                    text = name
                     setTextColor(Ui.TEXT_DIM)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f * fill)
                 })
                 boxes += box
             }
-            // Side by side when the column has room: 1 per row beside full
-            // poker hands, 2 beside compact hands, 3 with hands off.
-            val perRow = cardColumns
+            val open = limit - count
+            val tile = if (open <= 0) null else text("+$open", 13f, (edge ?: Ui.TEXT) and 0x80FFFFFF.toInt(), bold = true).apply {
+                gravity = Gravity.CENTER
+                minHeight = c.dp(30)
+                contentDescription = "$open open ${if (edge == null) "joker" else "consumable"} slot" + if (open > 1) "s" else ""
+                background = GradientDrawable().apply {
+                    cornerRadius = c.dp(8).toFloat()
+                    setStroke(c.dp(1), (edge ?: Ui.TEXT) and 0x55FFFFFF, c.dp(4).toFloat(), c.dp(3).toFloat())
+                }
+            }
+            tile?.let { boxes += it }
+            if (gap && boxes.isNotEmpty()) rightCol.addView(View(c), LinearLayout.LayoutParams(1, c.dp(4)))
+            // Wide, short cards side by side, each only as tall as its own
+            // text; the "+N" tile matches the card beside it.
+            val perRow = minOf(cardColumns, CARDS_PER_ROW)
             for (rowStart in boxes.indices step perRow) {
-                val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+                val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP }
                 for (j in 0 until perRow) {
                     val v = boxes.getOrNull(rowStart + j) ?: View(c)
-                    row.addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    // The tile takes the height of a card beside it; alone, its own.
+                    val stretch = v === tile && rowStart != boxes.lastIndex
+                    row.addView(v, LinearLayout.LayoutParams(0, if (stretch) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         if (j > 0) marginStart = c.dp(4)
                     })
                 }
@@ -598,19 +740,6 @@ class CompanionPanel(private val activity: Activity) {
             return sb
         }
 
-        private fun title(t: String, color: Int) = LinearLayout(ui).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(2), ui.dp(4), 0, ui.dp(4))
-            addView(View(ui).apply {
-                background = GradientDrawable().apply { cornerRadius = ui.dp(2).toFloat(); setColor(accentOr(color)) }
-            }, LinearLayout.LayoutParams(ui.dp(3), ui.dp(12)))
-            addView(text(t.uppercase(), 11f, Ui.TEXT_DIM, bold = true).apply {
-                letterSpacing = 0.1f
-                setPadding(ui.dp(6), 0, 0, 0)
-            })
-        }
-
         private fun chipBox(t: String, color: Int) = text(t, 11f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
             minWidth = ui.dp(26)
@@ -621,8 +750,232 @@ class CompanionPanel(private val activity: Activity) {
         private fun text(t: String, sp: Float, color: Int, bold: Boolean = false) = TextView(ui).apply {
             text = t
             setTextColor(color)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * fill)
             if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+    }
+
+    /**
+     * The deck tracker: how many of each card are left in the draw pile, ranks
+     * A to 2 across and a row per suit, with each rank's and each suit's total.
+     * It takes the width of the rows above it.
+     */
+    private class DeckGrid(
+        context: Context,
+        private val counts: Map<String, Int>,
+        private val scale: Float,
+    ) : View(context) {
+        private val d = context.resources.displayMetrics.density
+        private val sp = context.resources.displayMetrics.scaledDensity
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        /** The height the grid needs; anything above it is spare room the column gave it. */
+        var natural = 0
+            private set
+        private val minRow get() = paint.textSize * 1.75f
+        /** Rank letters with how many of each are left underneath. */
+        private val headerH get() = paint.textSize * 2.3f
+        private val band = android.graphics.RectF()
+        private val bandPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+        /** Cards left of [suit] and [rank] (2..14). */
+        private fun n(suit: String, rank: Int) = counts["$suit$rank"] ?: 0
+
+        init {
+            val left = SUITS.sumOf { (k, _, _) -> (2..14).sumOf { n(k, it) } }
+            contentDescription = "Draw pile: $left cards"
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val parent = parent as? ViewGroup
+            val widest = (0 until (parent?.childCount ?: 0)).map { parent!!.getChildAt(it) }
+                .filter { it !== this && it.visibility != View.GONE }.maxOfOrNull { it.measuredWidth } ?: 0
+            // At least wide enough to read (about 14 dp a column): with
+            // Compact hands that widens the hands column a little.
+            val min = (15.5f * 14 * d + 4 * d).toInt()
+            val w = maxOf(if (widest > 0) widest else View.MeasureSpec.getSize(widthMeasureSpec), min)
+            // 13 ranks plus the suit and its count: as big as fits, up to 13 sp.
+            val cell = (w - 4 * d) / 15.5f
+            paint.textSize = minOf(13 * sp * scale, cell * 0.74f)
+            natural = (headerH + SUITS.size * minRow + 2 * d).toInt()
+            // Stretched by the column's spare height (layout weight), up to
+            // twice its own: taller rows, more room for the marks.
+            val h = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.EXACTLY)
+                View.MeasureSpec.getSize(heightMeasureSpec).coerceIn(natural, natural * 2) else natural
+            setMeasuredDimension(w, h)
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            val size = paint.textSize
+            val cell = (width - 4 * d) / 15.5f
+            val head = headerH
+            val rowH = (height - head - 2 * d) / SUITS.size
+            fun base() = -(paint.descent() + paint.ascent()) / 2
+            fun colX(i: Int) = 2 * d + cell * (2.9f + i) // rank columns, A first
+            val ranks = (14 downTo 2).toList()
+
+            // Header: each rank, and how many of it are left across all suits.
+            // The corner holds the whole pile.
+            val total = SUITS.sumOf { (k, _, _) -> ranks.sumOf { n(k, it) } }
+            val letterY = head * 0.34f
+            val countY = head * 0.74f
+            for ((i, rank) in ranks.withIndex()) {
+                val all = SUITS.sumOf { (k, _, _) -> n(k, rank) }
+                paint.textSize = size * 0.9f
+                paint.color = if (all == 0) 0x2EFFFFFF else Ui.TEXT
+                canvas.drawText(RANKS[rank - 2], colX(i), letterY + base(), paint)
+                paint.textSize = size * 0.8f
+                paint.color = if (all == 0) 0x2EFFFFFF else Ui.TEXT_DIM
+                canvas.drawText("$all", colX(i), countY + base(), paint)
+            }
+            paint.textSize = size * 0.8f
+            paint.color = Ui.TEXT_FAINT
+            canvas.drawText("$total", 2 * d + cell * 1.65f, countY + base(), paint)
+
+            // One band per suit: its symbol and count, then how many of each rank.
+            for ((row, suit) in SUITS.withIndex()) {
+                val (key, symbol, color) = suit
+                val top = head + row * rowH
+                val cy = top + rowH / 2
+                bandPaint.color = (color and 0x00FFFFFF) or 0x1A000000
+                band.set(2 * d, top + rowH * 0.1f, width - 2 * d, top + rowH * 0.9f)
+                canvas.drawRoundRect(band, rowH * 0.4f, rowH * 0.4f, bandPaint)
+
+                val left = ranks.sumOf { n(key, it) }
+                paint.textSize = size
+                paint.color = color
+                canvas.drawText(symbol, 2 * d + cell * 0.65f, cy + base(), paint)
+                paint.color = if (left == 0) 0x2EFFFFFF else Ui.TEXT_DIM
+                canvas.drawText("$left", 2 * d + cell * 1.65f, cy + base(), paint)
+                for ((i, rank) in ranks.withIndex()) {
+                    val c = n(key, rank)
+                    paint.color = if (c == 0) 0x2EFFFFFF else color
+                    canvas.drawText(if (c == 0) "·" else "$c", colX(i), cy + base(), paint)
+                }
+            }
+            paint.textSize = size
+        }
+
+        companion object {
+            val RANKS = listOf("2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A")
+            // The game's suit colours, lightened to read on the dark panel.
+            val SUITS = listOf(
+                Triple("S", "\u2660\uFE0E", 0xFFA99CFF.toInt()),
+                Triple("H", "\u2665\uFE0E", 0xFFFF6B86.toInt()),
+                Triple("C", "\u2663\uFE0E", 0xFF5CC8B0.toInt()),
+                Triple("D", "\u2666\uFE0E", 0xFFFFA05A.toInt()),
+            )
+        }
+    }
+
+    /** Text that gets smaller rather than split a word across lines (narrow cards). */
+    private class WholeWordText(context: Context) : TextView(context) {
+        private var wanted = 0f
+
+        override fun setTextSize(unit: Int, size: Float) {
+            super.setTextSize(unit, size)
+            wanted = textSize
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val room = MeasureSpec.getSize(widthMeasureSpec) - totalPaddingLeft - totalPaddingRight
+            if (wanted > 0 && room > 0 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                // Sized for the biggest, boldest span (a card's name), so that one fits too.
+                val boost = (text as? Spanned)?.let { t -> t.getSpans(0, t.length, android.text.style.RelativeSizeSpan::class.java).maxOfOrNull { it.sizeChange } } ?: 1f
+                val p = android.text.TextPaint(paint).apply { textSize = wanted * maxOf(1f, boost); typeface = Typeface.DEFAULT_BOLD }
+                val longest = text.split(' ', '\n').maxOfOrNull { p.measureText(it) } ?: 0f
+                val size = if (longest > room) wanted * room / longest * 0.98f else wanted
+                if (size != textSize) super.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+
+    /**
+     * Children in rows, wrapping when the next one doesn't fit, each row
+     * centred or (with [centred] off) from the left. Past [maxRows], text
+     * children switch to their short form (their tag), e.g. a voucher's
+     * name without its effect; if that still doesn't fit, the last ones
+     * give way to [more], which reads "+N more".
+     */
+    private class FlowRow(
+        context: Context,
+        private val gapX: Int,
+        private val gapY: Int,
+        private val maxRows: Int,
+        private val centred: Boolean = true,
+    ) : ViewGroup(context) {
+        /** The "+N more" pill: a child of this row, kept out of the flow until needed. */
+        var more: TextView? = null
+        private var moreLabel = ""
+        private val rows = mutableListOf<List<View>>()
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val items = (0 until childCount).map { getChildAt(it) }.filter { it !== more && it.visibility != GONE }
+            flow(widthMeasureSpec, items)
+            // Short forms too when rows run over, or when one item alone is wider than the row.
+            val room = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+            val tooWide = items.any { v ->
+                v.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                v.measuredWidth > room
+            }
+            if (rows.size > maxRows || tooWide) {
+                for (v in items) {
+                    val t = v as? TextView ?: continue
+                    val short = t.tag as? CharSequence ?: continue
+                    if (t.text != short) t.text = short
+                }
+                flow(widthMeasureSpec, items)
+            }
+            val m = more ?: return
+            var cut = 0
+            // Measured with the pill's current text. A parent can measure this
+            // row more than once a layout at different widths, so the count is
+            // only set after layout (see [onLayout]), from the final measure.
+            while (rows.size > maxRows && cut < items.size) {
+                cut++
+                flow(widthMeasureSpec, items.dropLast(cut) + m)
+            }
+            moreLabel = "+$cut more"
+        }
+
+        private fun flow(widthMeasureSpec: Int, items: List<View>) {
+            val width = MeasureSpec.getSize(widthMeasureSpec)
+            val room = width - paddingLeft - paddingRight
+            rows.clear()
+            var row = mutableListOf<View>(); var used = 0; var height = paddingTop + paddingBottom; var rowH = 0
+            for (v in items) {
+                v.measure(MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                val w = v.measuredWidth + if (row.isEmpty()) 0 else gapX
+                if (row.isNotEmpty() && used + w > room) {
+                    rows += row; height += rowH + gapY
+                    row = mutableListOf(); used = 0; rowH = 0
+                }
+                row += v; used += v.measuredWidth + if (row.size > 1) gapX else 0; rowH = maxOf(rowH, v.measuredHeight)
+            }
+            if (row.isNotEmpty()) { rows += row; height += rowH }
+            setMeasuredDimension(width, if (items.isEmpty()) 0 else height)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            more?.let { m -> if (m in rows.flatten() && m.text.toString() != moreLabel) post { m.text = moreLabel } }
+            val placed = rows.flatten().toSet()
+            // Children left out of the flow (cut for "+N more", or the pill itself) get no room.
+            for (i in 0 until childCount) getChildAt(i).let { if (it !in placed) it.layout(0, 0, 0, 0) }
+            var y = paddingTop
+            val room = width - paddingLeft - paddingRight
+            for (row in rows) {
+                val total = row.sumOf { it.measuredWidth } + gapX * (row.size - 1)
+                var x = paddingLeft + if (centred) (room - total) / 2 else 0
+                val h = row.maxOf { it.measuredHeight }
+                for (v in row) {
+                    v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight)
+                    x += v.measuredWidth + gapX
+                }
+                y += h + gapY
+            }
         }
     }
 
@@ -715,13 +1068,46 @@ class CompanionPanel(private val activity: Activity) {
             else -> Ui.TEXT_DIM
         }
 
-        private const val CARD_MIN_DP = 100f
+        private const val CARD_MIN_DP = 130f
+
+        /** A voucher and its upgrade: owning both shows one pill, "Name II". */
+        private class VoucherTier(val base: String, val upgrade: String)
+
+        private val VOUCHERS = listOf(
+            VoucherTier("v_overstock_norm", "v_overstock_plus"),
+            VoucherTier("v_clearance_sale", "v_liquidation"),
+            VoucherTier("v_hone", "v_glow_up"),
+            VoucherTier("v_reroll_surplus", "v_reroll_glut"),
+            VoucherTier("v_crystal_ball", "v_omen_globe"),
+            VoucherTier("v_telescope", "v_observatory"),
+            VoucherTier("v_grabber", "v_nacho_tong"),
+            VoucherTier("v_wasteful", "v_recyclomancy"),
+            VoucherTier("v_tarot_merchant", "v_tarot_tycoon"),
+            VoucherTier("v_planet_merchant", "v_planet_tycoon"),
+            VoucherTier("v_seed_money", "v_money_tree"),
+            VoucherTier("v_blank", "v_antimatter"),
+            VoucherTier("v_magic_trick", "v_illusion"),
+            VoucherTier("v_hieroglyph", "v_petroglyph"),
+            VoucherTier("v_directors_cut", "v_retcon"),
+            VoucherTier("v_paint_brush", "v_palette"),
+        )
+
+        private const val CARDS_PER_ROW = 1
+        /**
+         * Most a column's text grows: the hands column stays a little
+         * smaller than normal, the cards column at normal. Either shrinks
+         * (down to [FILL_MIN]) when it overflows, e.g. hidden hands showing up.
+         */
+        private val FILL_START = floatArrayOf(0.95f, 1f)
+        private const val FILL_MIN = 0.85f
+        private const val GRID_MIN = 0.7f
         /** Hands the game hides until first played; marked with a ✦ once they show up. */
         private val SECRET_HANDS = setOf("Five of a Kind", "Flush House", "Flush Five")
         private const val SECRET = 0xFFD9A8FF.toInt()
         /** The game's own chips blue and mult red, brighter than the launcher's pastels. */
         private const val CHIPS = 0xFF009DFF.toInt()
         private const val MULT = 0xFFFE5F55.toInt()
+        private const val CONSUMABLE = 0xFFC786FF.toInt()
 
         /** Hand names short enough that the hands column never truncates them. */
         private fun shortHand(name: String) = when (name) {
@@ -730,15 +1116,6 @@ class CompanionPanel(private val activity: Activity) {
             "Four of a Kind" -> "4 of a Kind"
             "Five of a Kind" -> "5 of a Kind"
             else -> name
-        }
-
-        private fun stateLabel(state: String) = when (state) {
-            "SHOP" -> "Shop"
-            "BLIND_SELECT" -> "Choose a blind"
-            "ROUND_EVAL" -> "Cash out"
-            "TAROT_PACK", "PLANET_PACK", "SPECTRAL_PACK", "STANDARD_PACK", "BUFFOON_PACK" -> "Booster pack"
-            "GAME_OVER" -> "Game over"
-            else -> "Run"
         }
 
         /** Numbers as the game sends them: integers plain, big ones (as strings) as they are. */

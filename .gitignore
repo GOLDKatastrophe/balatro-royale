@@ -36,3 +36,6 @@ app/src/main/assets/game.love
 
 # Local tooling
 .kotlin/
+
+# Game files (Balatro.love, test builds) never go in the repo.
+*.love

@@ -22,8 +22,8 @@ aren't synced.
 
 ## Your Steam account
 
-You sign in by scanning a QR code with the Steam app; you never type your Steam password into
-Balatro Royale. Steam gives the app a sign-in token, which is encrypted with a key held by
-Android's keystore and never leaves the device. **Sign out** in the Steam Cloud section removes
+You sign in by scanning a QR code with the Steam app, or with your password if Steam is on the
+same device ([how sign-in works](steam-sign-in.md)). Steam gives the app a sign-in token, which
+is encrypted with a key held by Android's keystore and never leaves the device. **Sign out** in the Steam Cloud section removes
 it. The app connects to Steam, and to GitHub to check for its own updates (you can turn that off
 in About).
