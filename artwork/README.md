@@ -2,8 +2,7 @@
 
 Covers, banners, logos and icons for showing Balatro Royale in a frontend or launcher (Daijisho,
 ES-DE, Beacon, Cocoon and the like) or in Steam as a non-Steam game. All of it is this project's
-own art (its cards, crown and swirl), with no art from the game. The same images are on
-[SteamGridDB](https://www.steamgriddb.com).
+own art (its cards, crown and swirl), with no art from the game.
 
 The easiest way to get them all at once: `balatro-royale-artwork.zip` on the
 [latest release](https://github.com/GOLDKatastrophe/balatro-royale/releases/latest).

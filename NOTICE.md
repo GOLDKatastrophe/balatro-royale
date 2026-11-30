@@ -105,4 +105,3 @@ Ideas only, no code taken from these:
 - [Lovely Mobile Maker](https://github.com/WilsontheWolf/lovely-mobile-maker) showed
   that Lovely can run inside Balatro on Android.
 - The Balatro modding community, whose work makes mods on Android worth having.
-- [SteamGridDB](https://www.steamgriddb.com), where this project's own artwork is shared.

@@ -123,7 +123,8 @@ can point the check at a test server by writing its URL to `files/update_api_url
 1. Bump `app.version_name` in `gradle.properties` and add 1 to `app.version_code` (Android only
    installs an update whose code is higher).
 2. Build and sign with the project key: `./gradlew :app:assembleNormalNoRecordRelease`.
-3. Tag `vX.Y.Z` and publish a GitHub release with one APK named `balatro-royale-X.Y.Z.apk`
+3. Tag with a plain tag, `git tag vX.Y.Z` (not `-a`: an annotated tag records the computer's
+   name and address), and publish a GitHub release with one APK named `balatro-royale-X.Y.Z.apk`
    and the changes in the release notes (the app shows them before updating). One APK per
    release keeps Obtainium's automatic updates working. Also attach `balatro-royale-artwork.zip`
    (the images in `artwork/` plus its README and preview); the updater only looks at `.apk` files.
