@@ -1,0 +1,51 @@
+name: Bug report
+description: Something broke, looks wrong or is confusing.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Check [known issues](https://github.com/GOLDKatastrophe/balatro-royale/blob/main/docs/known-issues.md) first, in case it's already there.
+        Security problems, especially anything to do with Steam sign-in, go through [Report a vulnerability](https://github.com/GOLDKatastrophe/balatro-royale/security/advisories/new) instead.
+        Never post your Steam password, a Steam Guard code or a save file with personal details.
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: AYN Thor, Android 13
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Balatro Royale version
+      description: Shown in About in the launcher.
+      placeholder: "1.1.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: What part of the app?
+      options:
+        - Steam sign-in or download
+        - Steam Cloud sync
+        - Playing the game
+        - Second screen
+        - Mods
+        - Updates
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: sync
+    attributes:
+      label: Sync history
+      description: For a sync problem, what Steam Cloud > Sync history shows for it.

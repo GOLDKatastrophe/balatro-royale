@@ -37,6 +37,8 @@ rather than in a public issue.
 
 Keep text in the app short and plain, like the rest of it.
 
+Everyone taking part is asked to follow the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Ground rules
 
 - **Nothing from the game goes in the repo**: no game files, code, art, or text such as joker
