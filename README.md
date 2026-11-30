@@ -52,8 +52,23 @@ your account at risk.
 When both sides changed a save, the app keeps both copies, and Sync history shows every file
 it moved. [More](docs/cloud-saves.md)
 
+**Does it need a dual-screen device?** No. On an ordinary phone or handheld the game runs full
+screen. The second-screen panel appears only when there's a second display: the AYN Thor's lower
+screen, another dual-screen device, or a monitor connected to your phone. It's only been tested
+on the Thor so far, so reports from other devices are very welcome. [More](docs/second-screen.md)
+
+**What about mods?** Optional and off by default, on 64-bit devices. The Lovely mod loader is built
+in; you add Steamodded and other mods yourself from their zips, since none are bundled. Start a new run after
+turning mods on: a run started without Steamodded can crash when continued with it.
+[More](docs/mods.md)
+
+**iPhone? Play Store?** Android only (8.0 or newer), and only from
+[GitHub releases](https://github.com/GOLDKatastrophe/balatro-royale/releases/latest). It
+updates itself from inside the app, or you can follow it with Obtainium.
+
 **Something's wrong.** See [known issues](docs/known-issues.md), or
-[open an issue](https://github.com/GOLDKatastrophe/balatro-royale/issues).
+[report a bug](https://github.com/GOLDKatastrophe/balatro-royale/issues/new/choose). Never post
+your password, a Steam Guard code or save files in an issue.
 
 ## Contributing
 
