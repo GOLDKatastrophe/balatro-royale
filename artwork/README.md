@@ -20,13 +20,18 @@ The easiest way to get them all at once: `balatro-royale-artwork.zip` on the
 
 ## Sizes
 
-| Files | Size | Use |
-| --- | --- | --- |
-| `grid-*.png` | 600×900 | Covers (vertical) |
-| `wide-*.png` | 920×430 | Banners (horizontal) |
-| `hero-*.png` | 1920×620 | Backgrounds, no text so a logo can sit on top |
-| `logo-*.png` | 1280×520 | Logos, transparent |
-| `icon-*.png` | 512×512 | Icons |
+The categories match SteamGridDB's, so each file goes where its name says.
 
-To change or re-render them, open `src/art.html?kind=<grid|wide|hero|logo|icon>&style=<swirl|felt|arcade|noir>`
-in a browser (headless Chrome works) at the size above, with a transparent background for logos.
+| Files | Size | Background | Use |
+| --- | --- | --- | --- |
+| `grid-*.png` | 600×900 | solid | Grid, vertical: the cover in a library grid |
+| `wide-*.png` | 920×430 | solid | Grid, horizontal: banners and "recent" rows |
+| `square-*.png` | 1024×1024 | solid | Square: square tiles in launchers and frontends |
+| `hero-*.png` | 1920×620 | solid | Hero: the wide banner on a game's page. No text, so a logo can sit on top (the subject stays clear of the bottom-left, where Steam puts the logo) |
+| `logo-*.png` | varies, up to 1600 wide | transparent | Logo: the title, laid over a hero. Trimmed to the artwork |
+| `icon-*.png` | 512×512 | transparent | Icon: library lists, shortcuts and the taskbar. Emblem only, so it reads at 16–32 px |
+
+To change or re-render them, open `src/art.html?kind=<grid|wide|square|hero|logo|icon>&style=<swirl|felt|arcade|noir>`
+in a browser (headless Chrome works) at the size above, with a transparent background for logos
+and icons. Logos are drawn on a 1280×520 canvas: render them at 2.5× scale, then trim to the
+visible artwork plus a small margin.

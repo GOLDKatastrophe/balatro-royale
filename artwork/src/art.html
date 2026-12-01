@@ -12,10 +12,10 @@
 <div id="stage"></div>
 <script>
 // Balatro Royale artwork for frontends and launchers. Original art only: our own cards,
-// crown and swirl, system fonts. ?kind=grid|wide|hero|logo|icon &style=swirl|felt|arcade|noir
+// crown and swirl, system fonts. ?kind=grid|wide|square|hero|logo|icon &style=swirl|felt|arcade|noir
 const q = new URLSearchParams(location.search);
 const kind = q.get('kind'), style = q.get('style');
-const SIZES = { grid: [600, 900], wide: [920, 430], hero: [1920, 620], logo: [1280, 520], icon: [512, 512] };
+const SIZES = { grid: [600, 900], wide: [920, 430], square: [1024, 1024], hero: [1920, 620], logo: [1280, 520], icon: [512, 512] };
 const [W, H] = SIZES[kind];
 const stage = document.getElementById('stage');
 stage.style.width = W + 'px'; stage.style.height = H + 'px';
@@ -118,6 +118,11 @@ function pixelCrown(x, y, px) {
   return out;
 }
 
+// A poker chip (felt style).
+function chip(x, y, r, c) {
+  return `<g><circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><circle cx="${x}" cy="${y}" r="${r*.78}" fill="none" stroke="#fff" stroke-width="${r*.16}" stroke-dasharray="${r*.35} ${r*.35}"/><circle cx="${x}" cy="${y}" r="${r*.5}" fill="${c}" stroke="rgba(0,0,0,.25)" stroke-width="${r*.05}"/></g>`;
+}
+
 // ---- wordmarks -------------------------------------------------------------
 function wordmark(style, x, y, size, opts = {}) {
   const anchor = opts.anchor || 'middle';
@@ -190,38 +195,38 @@ if (kind === 'logo') {
   else if (style === 'arcade') svg = pixelCrown(w*.5 - 17*9, h*.02, 18) + wordmark('arcade', w*.5, h*.62, h*.24);
   else svg = `<g transform="translate(${w*.5 - 21*3.2},${h*-.02}) scale(3.2)"><path d="${crownPath()}" fill="#F3C969"/></g>` + wordmark('noir', w*.5, h*.5, h*.28);
 } else if (kind === 'icon') {
-  if (style === 'swirl') svg = bgFor('swirl', w, h, { warp: 160 }) + fan(w*.5, h*.53, h*.6);
-  else if (style === 'felt') svg = feltBg('f', w, h) + `<circle cx="${w/2}" cy="${h/2}" r="${w*.4}" fill="none" stroke="#FFD45A" stroke-width="${w*.012}" stroke-dasharray="${w*.04} ${w*.025}" opacity=".7"/>` + fan(w*.5, h*.52, h*.56);
-  else if (style === 'arcade') svg = `<rect width="${w}" height="${h}" fill="#0B0820"/><rect x="${w*.04}" y="${h*.04}" width="${w*.92}" height="${h*.92}" fill="none" stroke="#FF3D7F" stroke-width="${w*.02}"/>` + pixelCrown(w*.5 - 17*11, h*.17, 22) + `<text x="${w/2}" y="${h*.86}" font-family="Silom" font-size="${h*.13}" fill="#3DA0FF" text-anchor="middle">ROYALE</text>` + scanlines(w, h, .22);
-  else svg = `<rect width="${w}" height="${h}" fill="#08080B"/><rect x="${w*.08}" y="${h*.08}" width="${w*.84}" height="${h*.84}" rx="${w*.06}" fill="none" stroke="#F3C969" stroke-width="${w*.008}" opacity=".6"/>` +
-      `<text x="${w/2}" y="${h*.66}" font-family="Bodoni 72, serif" font-style="italic" font-weight="700" font-size="${h*.5}" fill="#F3C969" text-anchor="middle">R</text>` +
-      `<g transform="translate(${w*.5 - 21*2.2},${h*.12}) scale(2.2)"><path d="${crownPath()}" fill="#F3C969"/></g>`;
+  // Transparent, emblem only, no text: it has to read at 16-32 px.
+  if (style === 'swirl') svg = fan(w*.5, h*.53, h*.7);
+  else if (style === 'felt') svg = chip(w*.5, h*.5, w*.47, '#C8323A') + fan(w*.5, h*.52, h*.5, { shadow: false });
+  else if (style === 'arcade') { const px = 28; svg = pixelCrown(w*.5 - 17*px/2, h*.5 - 11*px/2, px); }
+  else svg = `<g transform="translate(${w*.5 - 21*3.4},${h*.02}) scale(3.4)"><path d="${crownPath()}" fill="#F3C969"/></g>` +
+      `<text x="${w/2}" y="${h*.93}" font-family="Bodoni 72, serif" font-style="italic" font-weight="700" font-size="${h*.66}" fill="#F3C969" text-anchor="middle">R</text>`;
 } else {
-  // grid (600x900), wide (920x430), hero (1920x620, no text: logos go on top)
-  const portrait = kind === 'grid', hero = kind === 'hero';
+  // grid (600x900), square (1024x1024, laid out like grid), wide (920x430),
+  // hero (1920x620, no text: logos go on top)
+  const sq = kind === 'square', portrait = kind === 'grid' || sq, hero = kind === 'hero';
+  const T = sq ? w*.13 : w*.17; // portrait wordmark size
   if (style === 'swirl') {
     svg = bgFor('swirl', w, h, { cx: hero ? .72 : .5, cy: portrait ? .42 : .5, warp: hero ? 320 : 220 });
     if (hero) svg += fan(w*.74, h*.52, h*.62);
-    else if (portrait) svg += fan(w*.5, h*.38, h*.32) + wordmark('swirl', w*.5, h*.7, w*.17);
+    else if (portrait) svg += fan(w*.5, h*(sq ? .36 : .38), h*(sq ? .38 : .32)) + wordmark('swirl', w*.5, h*(sq ? .75 : .7), T);
     else svg += fan(w*.24, h*.5, h*.62) + wordmark('swirl', w*.64, h*.42, h*.2);
   } else if (style === 'felt') {
     svg = feltBg('f', w, h);
-    // scattered chips around the cards
-    const chip = (x, y, r, c) => `<g><circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/><circle cx="${x}" cy="${y}" r="${r*.78}" fill="none" stroke="#fff" stroke-width="${r*.16}" stroke-dasharray="${r*.35} ${r*.35}"/><circle cx="${x}" cy="${y}" r="${r*.5}" fill="${c}" stroke="rgba(0,0,0,.25)" stroke-width="${r*.05}"/></g>`;
     if (hero) svg += chip(w*.58, h*.78, h*.09, '#E8424A') + chip(w*.9, h*.22, h*.07, '#1E63B8') + chip(w*.86, h*.82, h*.06, '#FFD45A') + fan(w*.75, h*.5, h*.66);
-    else if (portrait) svg += chip(w*.18, h*.16, w*.07, '#1E63B8') + chip(w*.82, h*.5, w*.06, '#E8424A') + chip(w*.2, h*.55, w*.045, '#FFD45A') + fan(w*.5, h*.34, h*.3) + wordmark('felt', w*.5, h*.72, w*.15);
+    else if (portrait) svg += chip(w*.18, h*.16, w*.07, '#1E63B8') + chip(w*.82, h*.5, w*.06, '#E8424A') + chip(w*.2, h*.55, w*.045, '#FFD45A') + fan(w*.5, h*(sq ? .34 : .34), h*(sq ? .38 : .3)) + wordmark('felt', w*.5, h*(sq ? .74 : .72), sq ? w*.12 : w*.15);
     else svg += chip(w*.08, h*.82, h*.09, '#E8424A') + chip(w*.4, h*.12, h*.06, '#FFD45A') + fan(w*.22, h*.5, h*.62) + wordmark('felt', w*.63, h*.45, h*.15);
   } else if (style === 'arcade') {
     svg = bgFor('arcade', w, h, { sun: hero ? .74 : portrait ? .5 : .22 });
     const px = hero ? 22 : portrait ? 22 : 15;
     if (hero) svg += pixelCrown(w*.74 - 17*px/2, h*.18, px);
-    else if (portrait) svg += pixelCrown(w*.5 - 17*px/2, h*.14, px) + wordmark('arcade', w*.5, h*.6, w*.15);
+    else if (portrait) svg += pixelCrown(w*.5 - 17*(sq ? 30 : px)/2, h*(sq ? .1 : .14), sq ? 30 : px) + wordmark('arcade', w*.5, h*(sq ? .66 : .6), sq ? w*.12 : w*.15);
     else svg += pixelCrown(w*.22 - 17*px/2, h*.28, px) + wordmark('arcade', w*.64, h*.45, h*.17);
     svg += scanlines(w, h);
   } else {
     svg = bgFor('noir', w, h);
     if (hero) svg += fan(w*.78, h*.52, h*.5);
-    else if (portrait) svg += fan(w*.5, h*.3, h*.22) + wordmark('noir', w*.5, h*.62, w*.14);
+    else if (portrait) svg += fan(w*.5, h*(sq ? .33 : .3), h*(sq ? .3 : .22)) + wordmark('noir', w*.5, h*(sq ? .7 : .62), sq ? w*.1 : w*.14);
     else svg += wordmark('noir', w*.5, h*.4, h*.2);
   }
 }
