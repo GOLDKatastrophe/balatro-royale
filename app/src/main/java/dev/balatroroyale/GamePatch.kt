@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
  */
 object GamePatch {
     /** Bump when PATCH_LUA changes; installed copies are re-patched on launch. */
-    private const val PATCH_ID = "-- balatro-royale patch 20"
+    private const val PATCH_ID = "-- balatro-royale patch 21"
     private const val PATCH_FILE = "balatro_royale_patch.lua"
 
     /** Appended to main.lua: the patch's hook for wrapping game classes. */
@@ -174,21 +174,38 @@ if love.system.getOS() == 'Android' then
   end
 
   -- A card's description as lines of [text, colour, background] segments,
-  -- with the same numbers the in-game tooltip shows. The card's own ability
-  -- table works out those numbers; generate_card_ui (which would build the
-  -- tooltip) is swapped for a stub that just keeps them.
+  -- with the same numbers the in-game tooltip shows. The game's own tooltip
+  -- code works those out (jokers in the card's ability table, consumables
+  -- inside generate_card_ui), so it runs as usual while localize keeps the
+  -- numbers it is given for this card's description. Calls that would build
+  -- tooltip nodes (and with them live text objects) are skipped; plain
+  -- lookups such as an enhancement's name still go through.
   local function describe(card)
     local center = card.config and card.config.center
     if not center then return nil end
-    local vars
+    local vars, got
     if center.name ~= 'Misprint' then -- Misprint's table makes live text objects
-      local real = generate_card_ui
-      generate_card_ui = function(_, _, specific_vars)
-        vars = specific_vars
-        return { main = {}, info = {}, type = {}, badges = {} }
+      local real = localize
+      localize = function(args, misc)
+        if type(args) == 'table' and (args.nodes ~= nil or args.type == 'name') then
+          if not got and args.type == 'descriptions' and args.key == center.key then
+            vars, got = args.vars, true
+          end
+          return {}
+        end
+        return real(args, misc)
+      end
+      -- Fallback: the numbers the card's ability table hands the tooltip
+      -- (what a debuffed joker's description needs, since the game then
+      -- shows a "debuffed" note instead).
+      local real_ui, given = generate_card_ui, nil
+      generate_card_ui = function(c, full, specific_vars, ...)
+        if c == center and given == nil then given = specific_vars or false end
+        return real_ui(c, full, specific_vars, ...)
       end
       pcall(card.generate_UIBox_ability_table, card)
-      generate_card_ui = real
+      generate_card_ui, localize = real_ui, real
+      if not got and given then vars = given end
     end
     if center.name == 'Misprint' then
       -- In game this one is animated text rather than a description.
