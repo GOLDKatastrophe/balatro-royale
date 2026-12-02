@@ -12,7 +12,7 @@
 <div id="stage"></div>
 <script>
 // Balatro Royale artwork for frontends and launchers. Original art only: our own cards,
-// crown and swirl, system fonts. ?kind=grid|wide|square|hero|logo|icon &style=swirl|felt|arcade|noir
+// crown and swirl, system fonts. ?kind=grid|wide|square|hero|logo|icon &style=swirl|felt|arcade|noir|suits|chips|ace|neon
 const q = new URLSearchParams(location.search);
 const kind = q.get('kind'), style = q.get('style');
 const SIZES = { grid: [600, 900], wide: [920, 430], square: [1024, 1024], hero: [1920, 620], logo: [1280, 520], icon: [512, 512] };
@@ -186,49 +186,205 @@ function bgFor(st, w, h, extra = {}) {
   return `<rect width="${w}" height="${h}" fill="#050507"/>` + swirlBg('n', ['#16141C', '#0A0A0E', '#221A10'], w, h, { vignette: .85, warp: 160, arms: 2 });
 }
 
+// ---- more pieces (no crowns) ------------------------------------------------
+const PIP = {
+  heart: 'M50,90 C22,68 3,50 3,29 C3,13 15,3 29,3 C39,3 46,9 50,17 C54,9 61,3 71,3 C85,3 97,13 97,29 C97,50 78,68 50,90 Z',
+  spade: 'M50,3 C31,27 5,40 5,62 C5,76 16,86 29,86 C38,86 45,82 48,75 C47,85 42,92 33,97 L67,97 C58,92 53,85 52,75 C55,82 62,86 71,86 C84,86 95,76 95,62 C95,40 69,27 50,3 Z',
+  diamond: 'M50,3 L88,50 L50,97 L12,50 Z',
+};
+// A suit symbol centred on (cx,cy), size px; attrs go on the shape (fill, stroke...).
+function pip(kind, cx, cy, size, attrs) {
+  const t = `transform="translate(${cx - size/2},${cy - size/2}) scale(${size/100})"`;
+  if (kind === 'club') return `<g ${t} ${attrs}><circle cx="50" cy="26" r="21"/><circle cx="27" cy="57" r="21"/><circle cx="73" cy="57" r="21"/><circle cx="50" cy="50" r="13"/><path d="M44,58 C44,79 40,89 32,97 L68,97 C60,89 56,79 56,58 Z"/></g>`;
+  return `<path d="${PIP[kind]}" ${t} ${attrs}/>`;
+}
+const SUIT_COL = { spade: '#1F2A44', heart: '#E8424A', club: '#2E7D4F', diamond: '#F08A24' };
+function uid() { return Math.random().toString(36).slice(2, 7); }
+function shadow(id, dy, sd, op = .45) {
+  return `<defs><filter id="${id}" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="0" dy="${dy}" stdDeviation="${sd}" flood-color="#000" flood-opacity="${op}"/></filter></defs>`;
+}
+// An ace (42x60 units), drawn at (cx,cy), height h px, turned rot degrees.
+function aceCard(cx, cy, h, rot, suit = 'spade') {
+  const id = uid(), col = suit === 'spade' || suit === 'club' ? '#16161C' : '#D8323F';
+  const corner = `<text x="3.6" y="11" font-family="Futura, sans-serif" font-weight="800" font-size="9.5" fill="${col}">A</text>${pip(suit, 7.2, 16, 6.2, `fill="${col}"`)}`;
+  return shadow('ac' + id, h*.02, h*.025) + `<g filter="url(#ac${id})"><g transform="translate(${cx},${cy}) scale(${h/60}) rotate(${rot}) translate(-21,-30)">
+    <path d="${CARD}" fill="#FAF6EE"/>${corner}<g transform="rotate(180 21 30)">${corner}</g>${pip(suit, 21, 30.5, 24, `fill="${col}"`)}</g></g>`;
+}
+// Three card backs fanned from the bottom (felt).
+function backFan(cx, cy, s) {
+  const id = uid(), backs = [['#1E63B8', '#174C8E', -17], ['#C8323A', '#9E2028', 0], ['#1E63B8', '#174C8E', 17]];
+  return shadow('bf' + id, s*.02, s*.03) + `<g filter="url(#bf${id})" transform="translate(${cx},${cy}) scale(${s/66})">` +
+    backs.map(([a, b, r], i) => `<g transform="rotate(${r} 0 34) translate(-21,-30)">${backCard(id + i, a, b)}</g>`).join('') + `</g>`;
+}
+// A stack of chips seen from the side, bottom at (cx,baseY), radius r.
+function chipStack(cx, baseY, r, n, cols, seed = 1) {
+  const t = r * .24; let out = '';
+  for (let i = 0; i < n; i++) {
+    const c = cols[i % cols.length], x = cx + Math.sin((i + seed) * 2.3) * r * .05, y = baseY - i * t;
+    out += `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${r*.32}" fill="${c[1]}"/><rect x="${x - r}" y="${y - t}" width="${2*r}" height="${t}" fill="${c[0]}"/>`;
+    for (const f of [-.78, -.3, .3, .78]) out += `<rect x="${x + f*r - r*.07}" y="${y - t*.85}" width="${r*.14}" height="${t*.7}" fill="#F5EEDC" opacity=".9"/>`;
+    out += `<ellipse cx="${x}" cy="${y - t}" rx="${r}" ry="${r*.32}" fill="${c[0]}"/>`;
+    if (i === n - 1) out += `<ellipse cx="${x}" cy="${y - t}" rx="${r*.78}" ry="${r*.25}" fill="none" stroke="#F5EEDC" stroke-width="${r*.07}" stroke-dasharray="${r*.22} ${r*.2}"/><ellipse cx="${x}" cy="${y - t}" rx="${r*.48}" ry="${r*.15}" fill="${c[1]}"/>`;
+  }
+  return out;
+}
+const CHIP_COLS = { red: ['#C8323A', '#8E1E25'], black: ['#26262C', '#121215'], gold: ['#E0A526', '#9C6C0E'] };
+function chipPile(cx, cy, s) {
+  const id = uid(), r = s * .26;
+  return shadow('cp' + id, s*.02, s*.03, .6) + `<g filter="url(#cp${id})">` +
+    chipStack(cx - r*1.25, cy + s*.42, r, 9, [CHIP_COLS.black, CHIP_COLS.red, CHIP_COLS.black, CHIP_COLS.gold], 1) +
+    chipStack(cx + r*1.15, cy + s*.46, r, 6, [CHIP_COLS.red, CHIP_COLS.red, CHIP_COLS.gold], 4) +
+    chipStack(cx + r*.05, cy + s*.52, r, 3, [CHIP_COLS.gold, CHIP_COLS.black], 7) + `</g>`;
+}
+// A chip seen from above with a white spade (chips icon).
+function chipTop(cx, cy, r) {
+  return chip(cx, cy, r, '#C8323A') + pip('spade', cx, cy, r*.62, 'fill="#F5EEDC"');
+}
+// Pixel spade (arcade).
+function pixelSpade(cx, cy, s) {
+  const rows = ['......X......', '.....XXX.....', '....XXXXX....', '...XXXXXXX...', '..XXXXXXXXX..', '.XXXXXXXXXXX.',
+    'XXXXXXXXXXXXX', 'XXXXXXXXXXXXX', 'XXXXXXXXXXXXX', '.XXXX.X.XXXX.', '......X......', '.....XXX.....', '...XXXXXXX...'];
+  const cols = ['#9AF8FF', '#7CEBFF', '#5FD3FF', '#4AB8FF', '#3DA0FF', '#5C8CFF', '#7A78FF', '#9466FF', '#B05CFF', '#C955E6', '#E04EC8', '#F046A8', '#FF3D7F'];
+  const px = s / 13, x0 = cx - px*6.5, y0 = cy - px*6.5; let out = '';
+  const sh = px * .45; // hard pixel shadow so it stands off the sun
+  rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === 'X') out += `<rect x="${x0 + i*px + sh}" y="${y0 + j*px + sh}" width="${px + .5}" height="${px + .5}" fill="#12052A"/>`; }));
+  rows.forEach((r, j) => [...r].forEach((ch, i) => { if (ch === 'X') out += `<rect x="${x0 + i*px}" y="${y0 + j*px}" width="${px + .5}" height="${px + .5}" fill="${cols[j]}"/>`; }));
+  return out;
+}
+// R monogram in a thin ring (noir).
+function rMono(cx, cy, s) {
+  return `<circle cx="${cx}" cy="${cy}" r="${s*.47}" fill="none" stroke="#F3C969" stroke-width="${s*.018}" opacity=".85"/>` +
+    `<text x="${cx}" y="${cy + s*.25}" font-family="Bodoni 72, serif" font-style="italic" font-weight="700" font-size="${s*.7}" fill="#F3C969" text-anchor="middle">R</text>`;
+}
+// Four suits in a 2x2 block (suits).
+function suitBlock(cx, cy, s, outline) {
+  const q = s * .27, z = s * .44, st = outline ? 'stroke="#FFF8EC" stroke-width="5" paint-order="stroke"' : '';
+  return pip('spade', cx - q, cy - q, z, `fill="${SUIT_COL.spade}" ${st}`) + pip('heart', cx + q, cy - q, z, `fill="${SUIT_COL.heart}" ${st}`) +
+    pip('diamond', cx - q, cy + q, z, `fill="${SUIT_COL.diamond}" ${st}`) + pip('club', cx + q, cy + q, z, `fill="${SUIT_COL.club}" ${st}`);
+}
+// Neon tube outline of a suit, with glow.
+function neonGlow(id, sd) {
+  return `<defs><filter id="${id}" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="${sd}" result="a"/><feGaussianBlur stdDeviation="${sd*3}" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="a"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+}
+function neonPip(kind, cx, cy, size, col) {
+  const id = uid(), sw = 100 * .055;
+  return neonGlow('ng' + id, size*.02) + `<g filter="url(#ng${id})">` + pip(kind, cx, cy, size, `fill="none" stroke="${col}" stroke-width="${sw}" stroke-linejoin="round"`) +
+    pip(kind, cx, cy, size, `fill="none" stroke="#FFFFFF" stroke-opacity=".75" stroke-width="${sw*.35}" stroke-linejoin="round"`) + `</g>`;
+}
+
+// ---- backgrounds for the new styles ------------------------------------------------
+function suitsBg(w, h) {
+  const id = uid(), t = Math.min(w, h) * .14;
+  return `<defs><pattern id="sp${id}" width="${t*2}" height="${t*2}" patternUnits="userSpaceOnUse" patternTransform="rotate(-14)">
+      ${pip('spade', t*.5, t*.5, t*.42, 'fill="#1F2A44"')}${pip('heart', t*1.5, t*.5, t*.42, 'fill="#E8424A"')}${pip('club', t*.5, t*1.5, t*.42, 'fill="#2E7D4F"')}${pip('diamond', t*1.5, t*1.5, t*.42, 'fill="#F08A24"')}</pattern>
+    <radialGradient id="sv${id}" cx="50%" cy="45%" r="75%"><stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#5A3A10" stop-opacity=".22"/></radialGradient></defs>
+    <rect width="${w}" height="${h}" fill="#F3E9D6"/><rect width="${w}" height="${h}" fill="url(#sp${id})" opacity=".07"/><rect width="${w}" height="${h}" fill="url(#sv${id})"/>`;
+}
+function chipsBg(w, h, fx = .5) {
+  const id = uid();
+  return `<defs><radialGradient id="cs${id}" cx="${fx*100}%" cy="40%" r="70%"><stop offset="0" stop-color="#3A3640"/><stop offset=".55" stop-color="#17161B"/><stop offset="1" stop-color="#060608"/></radialGradient>
+    <filter id="cn${id}"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="5"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .18 0"/></filter></defs>
+    <rect width="${w}" height="${h}" fill="url(#cs${id})"/><rect width="${w}" height="${h}" filter="url(#cn${id})"/>`;
+}
+function aceBg(w, h, fx = .5) {
+  const id = uid();
+  return `<defs><radialGradient id="ab${id}" cx="${fx*100}%" cy="45%" r="75%"><stop offset="0" stop-color="#B0263C"/><stop offset=".6" stop-color="#6E1020"/><stop offset="1" stop-color="#2E050C"/></radialGradient>
+    <pattern id="al${id}" width="18" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="9" height="18" fill="#fff"/></pattern></defs>
+    <rect width="${w}" height="${h}" fill="url(#ab${id})"/><rect width="${w}" height="${h}" fill="url(#al${id})" opacity=".035"/>`;
+}
+function neonBg(w, h, fx = .5) {
+  const id = uid(), bw = Math.max(40, Math.min(w, h) * .11), bh = bw * .45;
+  return `<defs><pattern id="br${id}" width="${bw}" height="${bh*2}" patternUnits="userSpaceOnUse">
+      <rect width="${bw}" height="${bh*2}" fill="#2A1C20"/><rect y="${bh - 3}" width="${bw}" height="4" fill="#140C0F"/><rect y="${bh*2 - 3}" width="${bw}" height="4" fill="#140C0F"/>
+      <rect x="0" width="4" height="${bh}" fill="#140C0F"/><rect x="${bw/2}" y="${bh}" width="4" height="${bh}" fill="#140C0F"/></pattern>
+    <radialGradient id="nl${id}" cx="${fx*100}%" cy="45%" r="60%"><stop offset="0" stop-color="#FF4FA3" stop-opacity=".22"/><stop offset="1" stop-color="#FF4FA3" stop-opacity="0"/></radialGradient>
+    <radialGradient id="nv${id}" cx="50%" cy="50%" r="75%"><stop offset=".4" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".75"/></radialGradient></defs>
+    <rect width="${w}" height="${h}" fill="url(#br${id})"/><rect width="${w}" height="${h}" fill="url(#nl${id})"/><rect width="${w}" height="${h}" fill="url(#nv${id})"/>`;
+}
+
+// ---- wordmarks for the new styles (size = the main line's height) ----------------
+function wordmark2(style, x, y, size) {
+  const id = uid();
+  if (style === 'suits') return `<g text-anchor="middle" font-family="Avenir Next, Futura, sans-serif" font-weight="800">
+      <text x="${x}" y="${y}" font-size="${size}" fill="#1F2A44" letter-spacing="${size*.02}">BALATRO</text>
+      <text x="${x}" y="${y + size*.78}" font-size="${size*.46}" fill="#E8424A" letter-spacing="${size*.3}">ROYALE</text></g>`;
+  if (style === 'chips') return `<defs><linearGradient id="cg${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF1C4"/><stop offset=".55" stop-color="#E9B84A"/><stop offset="1" stop-color="#9C6C0E"/></linearGradient></defs>
+      <g text-anchor="middle" font-family="Didot, Bodoni 72, serif" font-weight="700">
+      <text x="${x}" y="${y}" font-size="${size}" fill="url(#cg${id})" letter-spacing="${size*.05}">BALATRO</text>
+      <rect x="${x - size*2}" y="${y + size*.26}" width="${size*4}" height="${Math.max(2, size*.03)}" fill="#E9B84A" opacity=".8"/>
+      <text x="${x}" y="${y + size*.82}" font-size="${size*.4}" fill="#F5EEDC" letter-spacing="${size*.42}">ROYALE</text></g>`;
+  if (style === 'ace') return shadow('aw' + id, size*.04, size*.05, .5) + `<g filter="url(#aw${id})" text-anchor="middle" font-family="DIN Condensed, Futura, sans-serif" font-weight="700">
+      <text x="${x}" y="${y}" font-size="${size*1.15}" fill="#FAF6EE" letter-spacing="${size*.04}">BALATRO</text>
+      <text x="${x}" y="${y + size*.66}" font-size="${size*.5}" fill="#F6C66B" letter-spacing="${size*.36}">ROYALE</text></g>`;
+  // neon
+  return neonGlow('nw' + id, size*.04) + `<g filter="url(#nw${id})" text-anchor="middle">
+      <text x="${x}" y="${y}" font-family="Snell Roundhand, cursive" font-weight="900" font-size="${size*1.2}" fill="#FFD1EA" stroke="#FF4FA3" stroke-width="${size*.035}">Balatro</text>
+      <text x="${x}" y="${y + size*.8}" font-family="Futura, sans-serif" font-weight="500" font-size="${size*.48}" fill="none" stroke="#3FE0FF" stroke-width="${size*.022}" letter-spacing="${size*.3}">ROYALE</text></g>`;
+}
+
+// ---- styles: background, emblem, icon, hero extras --------------------------------
+// fx = where the emblem sits across (0..1), so backgrounds can light it.
+const STYLES = {
+  felt: {
+    bg: (w, h, fx) => feltBg('f', w, h),
+    deco: (w, h, kind) => kind === 'hero' ? chip(w*.58, h*.78, h*.09, '#E8424A') + chip(w*.92, h*.22, h*.07, '#1E63B8') + chip(w*.88, h*.82, h*.06, '#FFD45A')
+      : kind === 'wide' ? chip(w*.08, h*.82, h*.09, '#E8424A') + chip(w*.4, h*.12, h*.06, '#FFD45A')
+      : kind === 'grid' || kind === 'square' ? chip(w*.16, h*.14, w*.06, '#1E63B8') + chip(w*.84, h*.44, w*.055, '#E8424A') + chip(w*.18, h*.5, w*.04, '#FFD45A') : '',
+    emblem: backFan, word: (x, y, sz) => wordmark('felt', x, y, sz), wf: 1,
+    icon: (w, h) => chip(w*.5, h*.5, w*.47, '#2C6A4E') + backFan(w*.5, h*.5, h*.56),
+  },
+  arcade: {
+    bg: (w, h, fx) => bgFor('arcade', w, h, { sun: fx }), post: (w, h) => scanlines(w, h),
+    emblem: (cx, cy, s) => pixelSpade(cx, cy, s*.9), word: (x, y, sz) => wordmark('arcade', x, y, sz), wf: 1,
+    icon: (w, h) => pixelSpade(w*.5, h*.5, w*.9),
+  },
+  noir: {
+    bg: (w, h, fx) => bgFor('noir', w, h), emblem: rMono, word: (x, y, sz) => wordmark('noir', x, y, sz), wf: .9,
+    icon: (w, h) => rMono(w*.5, h*.5, w*.98),
+  },
+  suits: {
+    bg: (w, h) => suitsBg(w, h), emblem: (cx, cy, s) => suitBlock(cx, cy, s), word: (x, y, sz) => wordmark2('suits', x, y, sz), wf: 1,
+    icon: (w, h) => pip('spade', w*.5, h*.5, w*.9, `fill="${SUIT_COL.spade}" stroke="#FFF8EC" stroke-width="5" paint-order="stroke"`),
+    logoEmblem: (cx, cy, s) => suitBlock(cx, cy, s, true),
+    logoWord: (x, y, sz) => `<g stroke="#FFF8EC" stroke-width="${sz*.08}" paint-order="stroke" stroke-linejoin="round">${wordmark2('suits', x, y, sz)}</g>`,
+  },
+  chips: {
+    bg: (w, h, fx) => chipsBg(w, h, fx), emblem: chipPile, word: (x, y, sz) => wordmark2('chips', x, y, sz), wf: 1,
+    icon: (w, h) => chipTop(w*.5, h*.5, w*.47),
+  },
+  ace: {
+    bg: (w, h, fx) => aceBg(w, h, fx), emblem: (cx, cy, s) => aceCard(cx, cy, s, -9), word: (x, y, sz) => wordmark2('ace', x, y, sz), wf: 1,
+    icon: (w, h) => aceCard(w*.5, h*.5, h*.86, -9),
+    logoWord: (x, y, sz) => `<g stroke="#FAF6EE" stroke-width="${sz*.06}" paint-order="stroke">${wordmark2('ace', x, y, sz)}</g>`,
+  },
+  neon: {
+    bg: (w, h, fx) => neonBg(w, h, fx), emblem: (cx, cy, s) => neonPip('heart', cx, cy, s*.8, '#FF4FA3'), word: (x, y, sz) => wordmark2('neon', x, y, sz), wf: 1,
+    icon: (w, h) => neonPip('heart', w*.5, h*.52, w*.74, '#FF4FA3'),
+    hero: (w, h) => neonPip('spade', w*.6, h*.5, h*.5, '#3FE0FF') + neonPip('heart', w*.74, h*.5, h*.56, '#FF4FA3') + neonPip('diamond', w*.88, h*.5, h*.5, '#FFD45A'),
+  },
+};
+
 let svg = '';
 const w = W, h = H;
-if (kind === 'logo') {
-  // Transparent: wordmark plus emblem.
-  if (style === 'swirl') svg = fan(w*.5, h*.25, h*.36) + wordmark('swirl', w*.5, h*.6, h*.3);
-  else if (style === 'felt') svg = fan(w*.17, h*.5, h*.62) + wordmark('felt', w*.6, h*.47, h*.24);
-  else if (style === 'arcade') svg = pixelCrown(w*.5 - 17*9, h*.02, 18) + wordmark('arcade', w*.5, h*.62, h*.24);
-  else svg = `<g transform="translate(${w*.5 - 21*3.2},${h*-.02}) scale(3.2)"><path d="${crownPath()}" fill="#F3C969"/></g>` + wordmark('noir', w*.5, h*.5, h*.28);
-} else if (kind === 'icon') {
-  // Transparent, emblem only, no text: it has to read at 16-32 px.
-  if (style === 'swirl') svg = fan(w*.5, h*.53, h*.7);
-  else if (style === 'felt') svg = chip(w*.5, h*.5, w*.47, '#C8323A') + fan(w*.5, h*.52, h*.5, { shadow: false });
-  else if (style === 'arcade') { const px = 28; svg = pixelCrown(w*.5 - 17*px/2, h*.5 - 11*px/2, px); }
-  else svg = `<g transform="translate(${w*.5 - 21*3.4},${h*.02}) scale(3.4)"><path d="${crownPath()}" fill="#F3C969"/></g>` +
-      `<text x="${w/2}" y="${h*.93}" font-family="Bodoni 72, serif" font-style="italic" font-weight="700" font-size="${h*.66}" fill="#F3C969" text-anchor="middle">R</text>`;
-} else {
-  // grid (600x900), square (1024x1024, laid out like grid), wide (920x430),
-  // hero (1920x620, no text: logos go on top)
-  const sq = kind === 'square', portrait = kind === 'grid' || sq, hero = kind === 'hero';
-  const T = sq ? w*.13 : w*.17; // portrait wordmark size
-  if (style === 'swirl') {
+if (style === 'swirl') {
+  // The original style: the app icon's crown card on our swirl.
+  const portrait = kind === 'grid' || kind === 'square', sq = kind === 'square', hero = kind === 'hero';
+  if (kind === 'logo') svg = fan(w*.5, h*.25, h*.36) + wordmark('swirl', w*.5, h*.6, h*.3);
+  else if (kind === 'icon') svg = fan(w*.5, h*.53, h*.7);
+  else {
     svg = bgFor('swirl', w, h, { cx: hero ? .72 : .5, cy: portrait ? .42 : .5, warp: hero ? 320 : 220 });
     if (hero) svg += fan(w*.74, h*.52, h*.62);
-    else if (portrait) svg += fan(w*.5, h*(sq ? .36 : .38), h*(sq ? .38 : .32)) + wordmark('swirl', w*.5, h*(sq ? .75 : .7), T);
+    else if (portrait) svg += fan(w*.5, h*(sq ? .36 : .38), h*(sq ? .38 : .32)) + wordmark('swirl', w*.5, h*(sq ? .75 : .7), sq ? w*.13 : w*.17);
     else svg += fan(w*.24, h*.5, h*.62) + wordmark('swirl', w*.64, h*.42, h*.2);
-  } else if (style === 'felt') {
-    svg = feltBg('f', w, h);
-    if (hero) svg += chip(w*.58, h*.78, h*.09, '#E8424A') + chip(w*.9, h*.22, h*.07, '#1E63B8') + chip(w*.86, h*.82, h*.06, '#FFD45A') + fan(w*.75, h*.5, h*.66);
-    else if (portrait) svg += chip(w*.18, h*.16, w*.07, '#1E63B8') + chip(w*.82, h*.5, w*.06, '#E8424A') + chip(w*.2, h*.55, w*.045, '#FFD45A') + fan(w*.5, h*(sq ? .34 : .34), h*(sq ? .38 : .3)) + wordmark('felt', w*.5, h*(sq ? .74 : .72), sq ? w*.12 : w*.15);
-    else svg += chip(w*.08, h*.82, h*.09, '#E8424A') + chip(w*.4, h*.12, h*.06, '#FFD45A') + fan(w*.22, h*.5, h*.62) + wordmark('felt', w*.63, h*.45, h*.15);
-  } else if (style === 'arcade') {
-    svg = bgFor('arcade', w, h, { sun: hero ? .74 : portrait ? .5 : .22 });
-    const px = hero ? 22 : portrait ? 22 : 15;
-    if (hero) svg += pixelCrown(w*.74 - 17*px/2, h*.18, px);
-    else if (portrait) svg += pixelCrown(w*.5 - 17*(sq ? 30 : px)/2, h*(sq ? .1 : .14), sq ? 30 : px) + wordmark('arcade', w*.5, h*(sq ? .66 : .6), sq ? w*.12 : w*.15);
-    else svg += pixelCrown(w*.22 - 17*px/2, h*.28, px) + wordmark('arcade', w*.64, h*.45, h*.17);
-    svg += scanlines(w, h);
-  } else {
-    svg = bgFor('noir', w, h);
-    if (hero) svg += fan(w*.78, h*.52, h*.5);
-    else if (portrait) svg += fan(w*.5, h*(sq ? .33 : .3), h*(sq ? .3 : .22)) + wordmark('noir', w*.5, h*(sq ? .7 : .62), sq ? w*.1 : w*.14);
-    else svg += wordmark('noir', w*.5, h*.4, h*.2);
   }
+} else {
+  const S = STYLES[style], wf = S.wf, post = S.post || (() => ''), deco = S.deco || (() => '');
+  if (kind === 'icon') svg = S.icon(w, h);
+  else if (kind === 'logo') svg = (S.logoEmblem || S.emblem)(w*.5, h*.25, h*.42) + (S.logoWord || S.word)(w*.5, h*.66, h*.2*wf);
+  else if (kind === 'hero') svg = S.bg(w, h, .75) + deco(w, h, kind) + (S.hero ? S.hero(w, h) : S.emblem(w*.75, h*.5, h*.66)) + post(w, h);
+  else if (kind === 'wide') svg = S.bg(w, h, .24) + deco(w, h, kind) + S.emblem(w*.24, h*.5, h*.66) + S.word(w*.64, h*.46, h*.17*wf) + post(w, h);
+  else if (kind === 'square') svg = S.bg(w, h, .5) + deco(w, h, kind) + S.emblem(w*.5, h*.35, h*.4) + S.word(w*.5, h*.74, w*.12*wf) + post(w, h);
+  else svg = S.bg(w, h, .5) + deco(w, h, kind) + S.emblem(w*.5, h*.33, h*.3) + S.word(w*.5, h*.68, w*.15*wf) + post(w, h);
 }
 stage.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${svg}</svg>`;
 </script>
