@@ -16,7 +16,8 @@ already shows the blind, score, money and ante, so the panel keeps to what it do
   Empty slots show as "+N".
 - **Vouchers** along the bottom, by name. Both tiers of a voucher show as one ("Grabber II").
   Past two rows, the rest are counted in a "+N more".
-- **⋯ menu** in the corner: Steam Cloud status, Sync now, game speed, and Quit to launcher
+- **⋯ menu** in the corner: Steam Cloud status, Sync now, game speed, Settings (the game's
+  graphics and accessibility options, applied straight away), and Quit to launcher
   (tap twice).
 
 Text sizes itself to fit each column. The panel never takes focus, so the controller stays on

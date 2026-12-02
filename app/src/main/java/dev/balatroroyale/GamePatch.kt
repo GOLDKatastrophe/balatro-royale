@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
  */
 object GamePatch {
     /** Bump when PATCH_LUA changes; installed copies are re-patched on launch. */
-    private const val PATCH_ID = "-- balatro-royale patch 21"
+    private const val PATCH_ID = "-- balatro-royale patch 24"
     private const val PATCH_FILE = "balatro_royale_patch.lua"
 
     /** Appended to main.lua: the patch's hook for wrapping game classes. */
@@ -36,6 +36,71 @@ do
     local ok2, t = pcall(chunk)
     if ok2 and type(t) == 'table' then royale = t end
   end
+end
+
+-- Balatro's Graphics settings and the accessibility options from its Game tab,
+-- changed from the launcher (at startup) or the second screen's Settings page
+-- (while playing). Same effect as the game's own Options > Settings. Returns
+-- true when something changed.
+local function set_gfx(key, v)
+  local g = G and G.SETTINGS and G.SETTINGS.GRAPHICS
+  if not g then return false end
+  if key == 'shadows' then
+    v = (v == 'On' or v == true) and 'On' or 'Off'
+    if g.shadows == v then return false end
+    g.shadows = v
+  elseif key == 'smoothing' then
+    v = tonumber(v)
+    if (v ~= 1 and v ~= 2) or g.texture_scaling == v then return false end
+    g.texture_scaling = v
+    -- At startup the game sets up its textures after this; while playing,
+    -- reload them as the game's own option does.
+    if G.ASSET_ATLAS and G.ASSET_ATLAS['cards_1'] and G.set_render_settings then G:set_render_settings() end
+  elseif key == 'crt' then
+    v = tonumber(v)
+    if not v then return false end
+    v = math.max(0, math.min(100, math.floor(v + 0.5)))
+    if g.crt == v then return false end
+    g.crt = v
+  elseif key == 'bloom' then
+    v = tonumber(v)
+    if (v ~= 1 and v ~= 2) or g.bloom == v then return false end
+    g.bloom = v
+  elseif key == 'simple' then
+    royale.simple_shader = (v == true or v == '1' or v == 'true')
+    return true
+  elseif key == 'contrast' then
+    v = (v == true or v == '1' or v == 'true')
+    if G.SETTINGS.colourblind_option == v then return false end
+    G.SETTINGS.colourblind_option = v
+    if G.FUNCS and G.FUNCS.refresh_contrast_mode and G.I and G.I.CARD then pcall(G.FUNCS.refresh_contrast_mode) end
+  elseif key == 'motion' then
+    v = (v == true or v == '1' or v == 'true')
+    if (G.SETTINGS.reduced_motion and true or false) == v then return false end
+    G.SETTINGS.reduced_motion = v
+  elseif key == 'shake' then
+    v = tonumber(v)
+    if not v then return false end
+    v = math.max(0, math.min(100, math.floor(v + 0.5)))
+    if G.SETTINGS.screenshake == v then return false end
+    G.SETTINGS.screenshake = v
+  else
+    return false
+  end
+  if G.save_settings then G:save_settings() end
+  return true
+end
+
+local function gfx_state()
+  local g = G and G.SETTINGS and G.SETTINGS.GRAPHICS
+  if not g then return nil end
+  local s = G.SETTINGS
+  -- Screenshake starts as true, which the game reads as 50 (0 with reduced motion).
+  local shake = type(s.screenshake) == 'number' and s.screenshake or (s.reduced_motion and 0 or 50)
+  return { shadows = g.shadows == 'On', smoothing = g.texture_scaling == 2,
+    crt = g.crt, bloom = g.bloom == 2, simple = royale.simple_shader and true or false,
+    contrast = s.colourblind_option and true or false, motion = s.reduced_motion and true or false,
+    shake = shake }
 end
 
 if love.system.getOS() == 'Android' then
@@ -128,6 +193,10 @@ if love.system.getOS() == 'Android' then
           if G.FILE_HANDLER then G.FILE_HANDLER.force = true end
           toast.text, toast.t = 'Game speed ' .. text .. 'x', nil
         end
+      elseif kind == 'gfx' and text then
+        -- "crt=50", "shadows=On", "smoothing=2", "bloom=1", "simple=1"
+        local key, v = text:match('^(%w+)=(.*)$')
+        if key and set_gfx(key, v) and G.FILE_HANDLER then G.FILE_HANDLER.force = true end
       end
     end
   end
@@ -268,7 +337,7 @@ if love.system.getOS() == 'Android' then
   local function snapshot()
     local g = G.GAME
     local snap = { speed = G.SETTINGS and G.SETTINGS.GAMESPEED or 1,
-      crt = G.SETTINGS and G.SETTINGS.GRAPHICS and G.SETTINGS.GRAPHICS.crt }
+      crt = G.SETTINGS and G.SETTINGS.GRAPHICS and G.SETTINGS.GRAPHICS.crt, gfx = gfx_state() }
     if G.STAGE ~= G.STAGES.RUN or not g or not g.round_resets then
       snap.stage = 'menu'
       return snap
@@ -401,9 +470,58 @@ if love.system.getOS() == 'Android' then
     end
   end
 
+  -- "Simple screen shader": on some GPUs (Pixel phones with Tensor chips,
+  -- some MediaTek tablets) Balatro's CRT shader draws a black oval over half
+  -- the screen. When the option is on, the final image is drawn with a small
+  -- shader that does only what the CRT shader does with the CRT setting at 0:
+  -- its contrast correction and the soft black edge. Scanlines, bloom and the
+  -- tilt toward the cursor are left out.
+  do
+    local simple
+    local setShader = love.graphics.setShader
+    love.graphics.setShader = function(shader, ...)
+      if royale.simple_shader and shader ~= nil and G and G.SHADERS and shader == G.SHADERS['CRT'] then
+        if simple == nil then
+          local ok, s = pcall(love.graphics.newShader, [[
+vec4 effect(vec4 color, Image tex, vec2 tc, vec2 pc)
+{
+    vec4 t = Texel(tex, tc);
+    vec2 c = abs(tc * 2.0 - vec2(1.0)) - vec2(0.01);
+    float mask = (1.0 - smoothstep(0.99, 1.0, c.x)) * (1.0 - smoothstep(0.99, 1.0, c.y));
+    vec3 rgb = (t.rgb - vec3(0.55)) * 1.14 + vec3(0.5);
+    return vec4(rgb, 1.0) * mask;
+}
+]])
+          if ok then simple = s else simple = false; print('[Royale] simple shader: ' .. tostring(s)) end
+        end
+        if simple then return setShader(simple) end
+      end
+      return setShader(shader, ...)
+    end
+  end
+
+  -- The current Graphics settings, for the launcher's Graphics section:
+  -- written to the save folder whenever they change (checked once a second).
+  local gfx_file = { at = -1e9, last = nil }
+  local function write_gfx()
+    local now = love.timer.getTime()
+    if now - gfx_file.at < 1 then return end
+    gfx_file.at = now
+    local st = gfx_state()
+    if not st then return end
+    local json = string.format('{"shadows":%s,"smoothing":%s,"crt":%d,"bloom":%s,"contrast":%s,"motion":%s,"shake":%d}',
+      tostring(st.shadows), tostring(st.smoothing), math.floor((tonumber(st.crt) or 70) + 0.5), tostring(st.bloom),
+      tostring(st.contrast), tostring(st.motion), math.floor((tonumber(st.shake) or 50) + 0.5))
+    if json ~= gfx_file.last then
+      love.filesystem.write('royale_gfx.json', json)
+      gfx_file.last = json
+    end
+  end
+
   local present = love.graphics.present
   love.graphics.present = function(...)
     guarded('poll', poll)
+    guarded('gfx', write_gfx)
     guarded('companion', send_snapshot)
     guarded('toast', draw_toast)
     present(...)
@@ -422,6 +540,11 @@ function balatro_royale_after_profile()
   -- but some devices (the AYN Thor among them) keep the panel at 120 Hz
   -- regardless. Balatro's own frame limiter makes the cap hold either way.
   if royale.cap_60 then G.FPS_CAP = 60 end
+
+  -- Graphics settings changed in the launcher since the last start.
+  if type(royale.gfx) == 'table' then
+    for k, v in pairs(royale.gfx) do pcall(set_gfx, k, v) end
+  end
 
   -- Balatro batches save writes (every 30 s on Android). Kept as is: each
   -- write copies the save tables on the game thread, and the flush when the

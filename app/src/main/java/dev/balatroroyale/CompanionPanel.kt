@@ -40,6 +40,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 /**
  * The second screen on dual-screen devices (the AYN Thor's lower display):
@@ -194,6 +195,13 @@ class CompanionPanel(private val activity: Activity) {
         /** The pop-up behind the corner button: cloud status, Sync now, speed, quit. */
         private lateinit var menu: View
         private lateinit var speedButton: TextView
+        /** The menu's two pages: the main one, and Settings (the game's Graphics options). */
+        private lateinit var mainPage: LinearLayout
+        private lateinit var gfxPage: LinearLayout
+        private val gfxButtons = HashMap<String, TextView>()
+        /** Graphics settings as last set here or reported by the game. */
+        private var gfx = Gfx(true, true, 70, false, false, false, false, 50)
+        private lateinit var gfxScroll: ScrollView
         private lateinit var quitButton: TextView
         private var dim: View? = null
         private var crt: CrtOverlay? = null
@@ -304,15 +312,55 @@ class CompanionPanel(private val activity: Activity) {
                     setStroke(c.dp(1), 0x33FFFFFF)
                 }
                 isClickable = true // taps on the card don't close it
-                addView(cloudStatus)
-                for (b in listOf(syncButton, speedButton, quitButton)) {
+                fun LinearLayout.menuButton(b: TextView, lp: LinearLayout.LayoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) {
                     b.isFocusable = false
                     b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                     b.setPadding(c.dp(14), c.dp(9), c.dp(14), c.dp(9))
-                    addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        topMargin = c.dp(6)
-                    })
+                    addView(b, lp.apply { topMargin = c.dp(6) })
                 }
+                mainPage = LinearLayout(c).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(cloudStatus)
+                    val settingsButton = c.secondaryButton("Settings", Ui.TEXT) { showGfx(true) }
+                    for (b in listOf(syncButton, speedButton, settingsButton, quitButton)) menuButton(b)
+                }
+                gfxPage = LinearLayout(c).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(text("Graphics", 12f, Ui.TEXT_DIM).apply { setPadding(c.dp(4), 0, c.dp(4), 0) })
+                    fun toggle(key: String) = c.secondaryButton("", Ui.TEXT) { toggleGfx(key) }.also { gfxButtons[key] = it; menuButton(it) }
+                    toggle("shadows")
+                    toggle("smoothing")
+                    fun stepper(key: String) = addView(LinearLayout(c).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        val minus = c.secondaryButton("\u2212", Ui.TEXT) { stepGfx(key, -10) }
+                        val plus = c.secondaryButton("+", Ui.TEXT) { stepGfx(key, 10) }
+                        val label = text("", 14f, Ui.TEXT, bold = true).also { it.gravity = Gravity.CENTER; gfxButtons[key] = it }
+                        for (b in listOf(minus, plus)) {
+                            b.isFocusable = false
+                            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                            b.setPadding(0, c.dp(9), 0, c.dp(9))
+                        }
+                        addView(minus, LinearLayout.LayoutParams(c.dp(44), ViewGroup.LayoutParams.WRAP_CONTENT))
+                        addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                        addView(plus, LinearLayout.LayoutParams(c.dp(44), ViewGroup.LayoutParams.WRAP_CONTENT))
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = c.dp(6) })
+                    stepper("crt")
+                    toggle("bloom")
+                    toggle("simple")
+                    addView(text("Accessibility", 12f, Ui.TEXT_DIM).apply { setPadding(c.dp(4), c.dp(10), c.dp(4), 0) })
+                    toggle("contrast")
+                    toggle("motion")
+                    stepper("shake")
+                    menuButton(c.secondaryButton("Back", Ui.TEXT_DIM) { showGfx(false) })
+                }
+                gfxScroll = ScrollView(c).apply {
+                    visibility = View.GONE
+                    isVerticalScrollBarEnabled = false
+                    addView(gfxPage)
+                }
+                addView(mainPage)
+                addView(gfxScroll)
             }
             menu = FrameLayout(c).apply {
                 visibility = View.GONE
@@ -320,7 +368,7 @@ class CompanionPanel(private val activity: Activity) {
                 isClickable = true
                 setOnClickListener { showMenu(false) }
                 addView(card, FrameLayout.LayoutParams(c.dp(220), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
-                    setMargins(0, 0, c.dp(10), c.dp(54))
+                    setMargins(0, c.dp(10), c.dp(10), c.dp(54))
                 })
             }
             val menuButton = c.secondaryButton("\u22EF", Ui.TEXT) { showMenu(menu.visibility != View.VISIBLE) }.apply {
@@ -385,8 +433,64 @@ class CompanionPanel(private val activity: Activity) {
 
         private fun showMenu(show: Boolean) {
             menu.visibility = if (show) View.VISIBLE else View.GONE
+            if (!show) showGfx(false)
             if (!show && quitArmed) { main.removeCallbacks(disarm); disarm.run() }
             if (show) render()
+        }
+
+        private fun showGfx(show: Boolean) {
+            if (!::gfxPage.isInitialized) return
+            if (show) {
+                lastSnapshot?.optJSONObject("gfx")?.let { gfx = Gfx.from(it) }
+                gfx = gfx.copy(simple = look.simpleShader)
+                renderGfx()
+            }
+            gfxScroll.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) gfxScroll.scrollTo(0, 0)
+            mainPage.visibility = if (show) View.GONE else View.VISIBLE
+        }
+
+        /** Changes take effect in the game straight away, as in its own Graphics menu. */
+        private fun toggleGfx(key: String) {
+            gfx = when (key) {
+                "shadows" -> gfx.copy(shadows = !gfx.shadows).also { send("gfx", "shadows=" + Ui.onOff(it.shadows)) }
+                "smoothing" -> gfx.copy(smoothing = !gfx.smoothing).also { send("gfx", "smoothing=" + (if (it.smoothing) 2 else 1)) }
+                "bloom" -> gfx.copy(bloom = !gfx.bloom).also { send("gfx", "bloom=" + (if (it.bloom) 2 else 1)) }
+                "contrast" -> gfx.copy(contrast = !gfx.contrast).also { send("gfx", "contrast=" + (if (it.contrast) 1 else 0)) }
+                "motion" -> gfx.copy(motion = !gfx.motion).also { send("gfx", "motion=" + (if (it.motion) 1 else 0)) }
+                "simple" -> gfx.copy(simple = !gfx.simple).also {
+                    look.simpleShader = it.simple // kept for the next start too
+                    send("gfx", "simple=" + (if (it.simple) 1 else 0))
+                }
+                else -> gfx
+            }
+            renderGfx()
+        }
+
+        private fun stepGfx(key: String, by: Int) {
+            val cur = if (key == "crt") gfx.crt else gfx.shake
+            val next = ((cur + by) / 10 * 10).coerceIn(0, 100)
+            if (next == cur) return
+            gfx = if (key == "crt") gfx.copy(crt = next) else gfx.copy(shake = next)
+            send("gfx", "$key=$next")
+            renderGfx()
+        }
+
+        private fun renderGfx() {
+            fun set(key: String, label: String, on: Boolean) {
+                val b = gfxButtons[key] ?: return
+                b.text = "$label: ${Ui.onOff(on)}"
+                b.setTextColor(if (on) Ui.GOLD else Ui.TEXT_DIM)
+            }
+            set("shadows", "Shadows", gfx.shadows)
+            set("smoothing", "Pixel smoothing", gfx.smoothing)
+            set("bloom", "CRT bloom", gfx.bloom)
+            set("simple", "Simple shader", gfx.simple)
+            set("contrast", "High contrast", gfx.contrast)
+            set("motion", "Reduced motion", gfx.motion)
+            gfxButtons["crt"]?.text = if (gfx.crt <= 0) "CRT Off" else "CRT ${gfx.crt}"
+            gfxButtons["shake"]?.text = if (gfx.shake <= 0) "Shake Off" else "Shake ${gfx.shake}"
+            crt?.strength = gfx.crt / 100f
         }
 
         private fun speeds() = listOf(0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
@@ -1069,6 +1173,16 @@ class CompanionPanel(private val activity: Activity) {
         }
 
         private const val CARD_MIN_DP = 130f
+
+        /** The game's Graphics settings, as the panel's Settings page shows them. */
+        private data class Gfx(val shadows: Boolean, val smoothing: Boolean, val crt: Int, val bloom: Boolean, val simple: Boolean,
+                               val contrast: Boolean, val motion: Boolean, val shake: Int) {
+            companion object {
+                fun from(j: JSONObject) = Gfx(j.optBoolean("shadows", true), j.optBoolean("smoothing", true),
+                    j.optDouble("crt", 70.0).roundToInt(), j.optBoolean("bloom", false), j.optBoolean("simple", false),
+                    j.optBoolean("contrast", false), j.optBoolean("motion", false), j.optDouble("shake", 50.0).roundToInt())
+            }
+        }
 
         /** A voucher and its upgrade: owning both shows one pill, named for the upgrade. */
         private class VoucherTier(val base: String, val upgrade: String)

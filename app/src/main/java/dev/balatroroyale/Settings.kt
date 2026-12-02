@@ -19,6 +19,44 @@ class Settings(context: Context) {
     var bPausesGame by bool("b_pause", true)
     var syncToasts by bool("sync_toasts", true)
     var cap60 by bool("cap_60", false)
+    /** Draws the final image without Balatro's CRT shader (black oval on some GPUs). */
+    var simpleShader by bool("simple_shader", false)
+
+    /**
+     * Balatro's own Graphics settings (Options > Settings > Graphics). The game
+     * keeps them in its settings file and reports them in royale_gfx.json; the
+     * launcher only sends what was changed here, applied at the next start.
+     */
+    class Graphics(val shadows: Boolean, val smoothing: Boolean, val crt: Int, val bloom: Boolean,
+                   val contrast: Boolean, val motion: Boolean, val shake: Int)
+
+    /** What the game last reported, with changes made here on top. */
+    fun graphics(ctx: Context): Graphics {
+        val f = File(Game.saveDir(ctx), "royale_gfx.json")
+        val j = runCatching { org.json.JSONObject(f.readText()) }.getOrNull()
+        return Graphics(
+            if (prefs.contains("gfx_shadows")) prefs.getBoolean("gfx_shadows", true) else j?.optBoolean("shadows", true) ?: true,
+            if (prefs.contains("gfx_smoothing")) prefs.getBoolean("gfx_smoothing", true) else j?.optBoolean("smoothing", true) ?: true,
+            if (prefs.contains("gfx_crt")) prefs.getInt("gfx_crt", 70) else j?.optInt("crt", 70) ?: 70,
+            if (prefs.contains("gfx_bloom")) prefs.getBoolean("gfx_bloom", false) else j?.optBoolean("bloom", false) ?: false,
+            if (prefs.contains("gfx_contrast")) prefs.getBoolean("gfx_contrast", false) else j?.optBoolean("contrast", false) ?: false,
+            if (prefs.contains("gfx_motion")) prefs.getBoolean("gfx_motion", false) else j?.optBoolean("motion", false) ?: false,
+            if (prefs.contains("gfx_shake")) prefs.getInt("gfx_shake", 50) else j?.optInt("shake", 50) ?: 50,
+        )
+    }
+
+    fun setGraphics(shadows: Boolean? = null, smoothing: Boolean? = null, crt: Int? = null, bloom: Boolean? = null,
+                    contrast: Boolean? = null, motion: Boolean? = null, shake: Int? = null) {
+        prefs.edit().apply {
+            shadows?.let { putBoolean("gfx_shadows", it) }
+            smoothing?.let { putBoolean("gfx_smoothing", it) }
+            crt?.let { putInt("gfx_crt", it.coerceIn(0, 100)) }
+            bloom?.let { putBoolean("gfx_bloom", it) }
+            contrast?.let { putBoolean("gfx_contrast", it) }
+            motion?.let { putBoolean("gfx_motion", it) }
+            shake?.let { putInt("gfx_shake", it.coerceIn(0, 100)) }
+        }.apply()
+    }
     var companion by bool("companion", true)
     var stickLights by bool("stick_lights", false)
     /** Load mods from save/Balatro/Mods through Lovely (64-bit devices only). */
@@ -74,13 +112,28 @@ class Settings(context: Context) {
             appendLine("  b_pause = $bPausesGame,")
             appendLine("  sync_toasts = $syncToasts,")
             appendLine("  cap_60 = $cap60,")
+            appendLine("  simple_shader = $simpleShader,")
+            val gfx = buildList {
+                if (prefs.contains("gfx_shadows")) add("shadows = " + q(if (prefs.getBoolean("gfx_shadows", true)) "On" else "Off"))
+                if (prefs.contains("gfx_smoothing")) add("smoothing = " + (if (prefs.getBoolean("gfx_smoothing", true)) 2 else 1))
+                if (prefs.contains("gfx_crt")) add("crt = " + prefs.getInt("gfx_crt", 70))
+                if (prefs.contains("gfx_bloom")) add("bloom = " + (if (prefs.getBoolean("gfx_bloom", false)) 2 else 1))
+                if (prefs.contains("gfx_contrast")) add("contrast = " + prefs.getBoolean("gfx_contrast", false))
+                if (prefs.contains("gfx_motion")) add("motion = " + prefs.getBoolean("gfx_motion", false))
+                if (prefs.contains("gfx_shake")) add("shake = " + prefs.getInt("gfx_shake", 50))
+            }
+            if (gfx.isNotEmpty()) appendLine("  gfx = { ${gfx.joinToString(", ")} },")
             appendLine("  startup_message = ${if (message != null && syncToasts) q(message) else "nil"},")
             appendLine("}")
         }
         File(dir, "royale_config.lua").writeText(lua)
+        // Sent once: from here on the game's own settings are the truth again
+        // (it reports them back in royale_gfx.json).
+        prefs.edit().apply { for (k in GFX_KEYS) remove(k) }.apply()
     }
 
     companion object {
+        private val GFX_KEYS = listOf("gfx_shadows", "gfx_smoothing", "gfx_crt", "gfx_bloom", "gfx_contrast", "gfx_motion", "gfx_shake")
         val PANEL_HANDS = listOf("Full", "Compact", "Off")
         const val HANDS_FULL = 0
         const val HANDS_COMPACT = 1

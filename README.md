@@ -20,7 +20,8 @@ screen are made up: this project contains no text or art from the game.</sub>
 - **Download from Steam.** Sign in with a QR code from the Steam app, or with your password
   when Steam is on the same device. [How sign-in works](docs/steam-sign-in.md)
 - **Steam Cloud saves** that carry runs to and from your PC or Steam Deck. [More](docs/cloud-saves.md)
-- **Smooth on Android:** full refresh rate, controller support, 8× and 16× speeds, skip intro.
+- **Smooth on Android:** full refresh rate, controller support, 8× and 16× speeds, skip intro,
+  and the game's graphics and accessibility options in the app.
 - **Second-screen panel** on the AYN Thor and other dual-screen devices. [More](docs/second-screen.md)
 - **Optional mods** through Lovely and Steamodded. [More](docs/mods.md)
 
@@ -63,6 +64,10 @@ on the Thor so far, so reports from other devices are very welcome. [More](docs/
 in; you add Steamodded and other mods yourself from their zips, since none are bundled. Start a new run after
 turning mods on: a run started without Steamodded can crash when continued with it.
 [More](docs/mods.md)
+
+**Half the screen is black.** Some phones (Pixel 6 and later, some MediaTek devices) can't draw
+Balatro's CRT effect and show a black oval instead. Turn on Simple screen
+shader in the app (Graphics section).
 
 **iPhone? Play Store?** Android only (8.0 or newer), and only from
 [GitHub releases](https://github.com/GOLDKatastrophe/balatro-royale/releases/latest). It

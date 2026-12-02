@@ -97,7 +97,12 @@ class SetupActivity : ComponentActivity() {
         })
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (onHome) finish() else { job?.cancel(); showHome() }
+                when {
+                    onHome -> finish()
+                    // Mid sync: let it finish, then show the launcher instead of the game.
+                    pulling -> toLauncherAfterPull()
+                    else -> { job?.cancel(); showHome() }
+                }
             }
         })
 
@@ -183,10 +188,9 @@ class SetupActivity : ComponentActivity() {
             if (installed) addView(gameSection(linked != null), lp(match = true, top = 12))
             addView(savesSection(), lp(match = true, top = 12))
             addView(settingsSection(), lp(match = true, top = 12))
-            if (hasSecondScreen()) {
-                addView(secondScreenSection(), lp(match = true, top = 12))
-                addView(accessibilitySection(), lp(match = true, top = 12))
-            }
+            if (installed) addView(graphicsSection(), lp(match = true, top = 12))
+            if (hasSecondScreen()) addView(secondScreenSection(), lp(match = true, top = 12))
+            if (installed || hasSecondScreen()) addView(accessibilitySection(installed), lp(match = true, top = 12))
             addView(modsSection(), lp(match = true, top = 12))
             addView(aboutSection(), lp(match = true, top = 12))
             addView(text("App version ${appVersion()} · plays your own copy of Balatro; contains no game data.", 12f, Ui.TEXT_FAINT), lp(match = true, top = 12))
@@ -321,6 +325,32 @@ class SetupActivity : ComponentActivity() {
             })
     }
 
+    /** Balatro's own Options > Settings > Graphics, plus the simple shader. */
+    private fun graphicsSection() = section("Graphics", Ui.BLUE).apply {
+        val g = settings.graphics(this@SetupActivity)
+        var shadows = g.shadows; var smoothing = g.smoothing; var crt = g.crt; var bloom = g.bloom
+        toggle("Shadows", "Shadows under cards and buttons.", { shadows }, { shadows = it; settings.setGraphics(shadows = it) })
+        toggle("Pixel art smoothing", "Smooths the pixel art. Off: sharp pixels.", { smoothing }, { smoothing = it; settings.setGraphics(smoothing = it) })
+        lateinit var crtValue: TextView
+        val (crtRow, v) = row("CRT", "The game's scanlines, screen curve and colour fringing. Steps through Off, 25, 50, 70 (the game's default) and 100.", value = crtLabel(crt)) {
+            crt = CRT_STEPS.firstOrNull { it > crt } ?: 0
+            settings.setGraphics(crt = crt)
+            crtValue.text = crtLabel(crt)
+        }
+        crtValue = v
+        v.setTextColor(Ui.GOLD)
+        addView(crtRow)
+        toggle("CRT bloom", "A glow around bright parts of the picture. Needs CRT above 0.", { bloom }, { bloom = it; settings.setGraphics(bloom = it) })
+        toggle("Simple screen shader", "Fixes a black oval or half-black screen on some phones, such as Pixel 6 and later. Turns off the CRT effects above; otherwise the picture looks the same as CRT at 0.",
+            { settings.simpleShader }, { settings.simpleShader = it })
+        addView(text("The same settings as the game's Options > Settings > Graphics. Changes here apply the next time the game starts" +
+            (if (hasSecondScreen()) "; while playing, use Settings in the second screen's \u22EF menu." else "."), 13f, Ui.TEXT_FAINT, center = false).apply {
+            setPadding(dp(14), dp(4), dp(14), dp(8))
+        })
+    }
+
+    private fun crtLabel(v: Int) = if (v <= 0) "Off" else "$v"
+
     private fun secondScreenSection() = section("Second screen", Ui.GOLD).apply {
         toggle("Run info on the second screen",
             "Your poker hands, what's left to draw, and your jokers, consumables and vouchers. The \u22EF button has sync, speed and quit.",
@@ -338,8 +368,24 @@ class SetupActivity : ComponentActivity() {
         })
     }
 
-    private fun accessibilitySection() = section("Accessibility", Ui.BLUE).apply {
-        cycle("Larger second-screen text",
+    private fun accessibilitySection(installed: Boolean) = section("Accessibility", Ui.BLUE).apply {
+        if (installed) {
+            // The game's own options from Options > Settings > Game, sent at the next start.
+            val g = settings.graphics(this@SetupActivity)
+            var contrast = g.contrast; var motion = g.motion; var shake = g.shake
+            toggle("High contrast cards", "Brighter, easier to tell apart suit colours.", { contrast }, { contrast = it; settings.setGraphics(contrast = it) })
+            toggle("Reduced motion", "Less wobble, tilt and bouncing text, and no screenshake.", { motion }, { motion = it; settings.setGraphics(motion = it) })
+            lateinit var shakeValue: TextView
+            val (shakeRow, v) = row("Screenshake", "How much the screen shakes on big scores. Steps through Off, 25, 50 (the game's default), 75 and 100.", value = crtLabel(shake)) {
+                shake = SHAKE_STEPS.firstOrNull { it > shake } ?: 0
+                settings.setGraphics(shake = shake)
+                shakeValue.text = crtLabel(shake)
+            }
+            shakeValue = v
+            v.setTextColor(Ui.GOLD)
+            addView(shakeRow)
+        }
+        if (hasSecondScreen()) cycle("Larger second-screen text",
             "Bigger text on the second screen. To make room, the draw pile is hidden, and Extra large also uses " +
                 "the Compact poker hands. Experimental: some layouts may not fit perfectly.",
             Settings.LARGER_TEXT.map { it.first }, { settings.panelLarger }, { settings.panelLarger = it })
@@ -662,9 +708,11 @@ class SetupActivity : ComponentActivity() {
         if (pulling) return
         Mods.cloudNote(this)?.let { if (Mods.syncedSlots(this).isEmpty()) return startGame(it) }
         pulling = true
+        afterPullLauncher = false
         task("Syncing saves…") {
             addView(ProgressBar(context), lp(top = 12))
             addView(secondaryButton("Skip") { job?.cancel(); startGame("Cloud sync skipped") }, lp(width = dp(240), top = 20))
+            addView(secondaryButton("Go to launcher", Ui.TEXT_DIM) { toLauncherAfterPull() }.also { launcherButton = it }, lp(width = dp(240), top = 12))
         }
         job?.cancel()
         job = lifecycleScope.launch {
@@ -696,11 +744,19 @@ class SetupActivity : ComponentActivity() {
                 else -> "Steam Cloud saves up to date"
             }
             SteamSession.disconnect()
-            startGame(message)
+            if (afterPullLauncher) showHome() else startGame(message)
         }
     }
 
     private var pulling = false
+    /** Set by "Go to launcher" (or Back) while syncing: the sync still finishes, then the launcher shows. */
+    private var afterPullLauncher = false
+    private var launcherButton: TextView? = null
+
+    private fun toLauncherAfterPull() {
+        afterPullLauncher = true
+        launcherButton?.apply { text = "Launcher after sync…"; isEnabled = false }
+    }
 
     private fun startGame(message: String?) {
         if (isFinishing) return
@@ -1101,6 +1157,8 @@ class SetupActivity : ComponentActivity() {
     }
 
     companion object {
+        private val CRT_STEPS = listOf(0, 25, 50, 70, 100)
+        private val SHAKE_STEPS = listOf(0, 25, 50, 75, 100)
         const val EXTRA_FROM_GAME = "dev.balatroroyale.FROM_GAME"
         private const val KEY_CLOUD_ASKED = "cloud_asked"
         private const val PULL_TIMEOUT_MS = 20_000L
