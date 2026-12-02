@@ -2,7 +2,7 @@
 
 Covers, banners, logos and icons for showing Balatro Royale in a frontend or launcher (Daijisho,
 ES-DE, Beacon, Cocoon and the like) or in Steam as a non-Steam game. All of it is this project's
-own art (its cards, suits, chips and swirl), with no art from the game.
+own art (its cards, crown, suits, chips and swirl), with no art from the game.
 
 The easiest way to get them all at once: `balatro-royale-artwork.zip` on the
 [latest release](https://github.com/GOLDKatastrophe/balatro-royale/releases/latest).
@@ -21,6 +21,11 @@ The easiest way to get them all at once: `balatro-royale-artwork.zip` on the
 | `chips` | dark table, stacks of poker chips, gold serif wordmark; red chip icon |
 | `ace` | deep red, a tilted ace of spades, condensed cream and gold wordmark |
 | `neon` | brick wall, neon-tube suits, pink script and cyan ROYALE |
+| `felt-crown` | the earlier felt: the app icon's crown card with chips |
+| `arcade-crown` | the earlier arcade: a pixel crown over the sun |
+| `noir-crown` | the earlier noir: the crown card, small gold crown over the R icon |
+
+The preview shows them in this order, left to right and top to bottom.
 
 ## Sizes
 
@@ -38,4 +43,5 @@ The categories match SteamGridDB's, so each file goes where its name says.
 To change or re-render them, open `src/art.html?kind=<grid|wide|square|hero|logo|icon>&style=<swirl|felt|arcade|noir|suits|chips|ace|neon>`
 in a browser (headless Chrome works) at the size above, with a transparent background for logos
 and icons. Logos are drawn on a 1280×520 canvas: render them at 2.5× scale, then trim to the
-visible artwork plus a small margin.
+visible artwork plus a small margin. The `-crown` styles were drawn by an earlier version of `src/art.html`
+(commit 6b110491); check that out to re-render them.
