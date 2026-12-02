@@ -453,7 +453,7 @@ class CompanionPanel(private val activity: Activity) {
         /**
          * Vouchers along the bottom as pills, names only, from the left and
          * wrapping, at most 2 rows ("+N more" past that). Owning both tiers
-         * shows one pill ("Grabber II"). Nothing at all when there are none.
+         * shows one pill with the upgrade's name ("Nacho Tong", not "Grabber"). Nothing at all when there are none.
          */
         private fun renderVouchers(vouchers: JSONArray?) {
             val c = ui
@@ -468,7 +468,7 @@ class CompanionPanel(private val activity: Activity) {
                 val tier = VOUCHERS.firstOrNull { key == it.base || key == it.upgrade }
                 if (tier != null && tier.base in owned && tier.upgrade in owned) {
                     done += tier.base; done += tier.upgrade
-                    shown += "${owned[tier.base]} II"
+                    shown += owned[tier.upgrade]!!
                 } else shown += name
             }
             for (label in shown) {
@@ -1070,7 +1070,7 @@ class CompanionPanel(private val activity: Activity) {
 
         private const val CARD_MIN_DP = 130f
 
-        /** A voucher and its upgrade: owning both shows one pill, "Name II". */
+        /** A voucher and its upgrade: owning both shows one pill, named for the upgrade. */
         private class VoucherTier(val base: String, val upgrade: String)
 
         private val VOUCHERS = listOf(
