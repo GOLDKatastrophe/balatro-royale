@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit
 class CloudPushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
+        Strings.init(applicationContext)
         if (!TokenStore(applicationContext).isLinked()) return Result.success()
         // Automatic pushes (after every save Balatro writes) stay quiet in the
         // game; only the second-screen panel shows them. A push the player
@@ -40,8 +41,8 @@ class CloudPushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         return try {
             val r = withTimeout(90_000) { CloudSaves.push(applicationContext) }
             when {
-                r.uploaded > 0 -> report("Saved to Steam Cloud")
-                announce -> report("Steam Cloud is up to date")
+                r.uploaded > 0 -> report(t("Saved to Steam Cloud"))
+                announce -> report(t("Steam Cloud is up to date"))
             }
             Result.success()
         } catch (e: NotLinkedException) {
@@ -49,7 +50,7 @@ class CloudPushWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         } catch (e: Exception) {
             Log.w("BalatroSteam", "cloud push failed (attempt $runAttemptCount)", e)
             // Say so once, not on every retry.
-            if (runAttemptCount == 0) report("Steam Cloud unreachable; will retry")
+            if (runAttemptCount == 0) report(t("Steam Cloud unreachable; will retry"))
             if (runAttemptCount < 5) Result.retry() else Result.failure()
         } finally {
             SteamSession.disconnect()

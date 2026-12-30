@@ -42,15 +42,15 @@ object SaveTools {
         "Balatro saves " + SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(Date()) + ".zip"
 
     suspend fun exportTo(ctx: Context, uri: Uri) = withContext(Dispatchers.IO) {
-        val out = ctx.contentResolver.openOutputStream(uri) ?: throw IOException("Could not write there")
+        val out = ctx.contentResolver.openOutputStream(uri) ?: throw IOException(t("Could not write there"))
         out.use { zipSaves(ctx, it) }
     }
 
     suspend fun importFrom(ctx: Context, uri: Uri): Int = withContext(Dispatchers.IO) {
         // Read the whole archive first: a bad file must not leave half a restore.
-        val entries = (ctx.contentResolver.openInputStream(uri) ?: throw IOException("Could not open that file"))
+        val entries = (ctx.contentResolver.openInputStream(uri) ?: throw IOException(t("Could not open that file")))
             .use { readSaveZip(it) }
-        if (entries.isEmpty()) throw IOException("That zip has no Balatro saves in it")
+        if (entries.isEmpty()) throw IOException(t("That zip has no Balatro saves in it"))
         keepSafetyCopy(ctx, "before-restore")
         val root = Game.saveDir(ctx)
         for ((rel, bytes) in entries) {

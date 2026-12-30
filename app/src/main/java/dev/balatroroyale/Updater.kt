@@ -67,7 +67,7 @@ object Updater {
             .header("User-Agent", "BalatroRoyale/${currentVersion(ctx)}")
             .build()
         val json = http.newCall(req).execute().use { r ->
-            check(r.isSuccessful) { if (r.code == 404) "No releases yet." else "GitHub answered ${r.code}." }
+            check(r.isSuccessful) { if (r.code == 404) t("No releases yet.") else t("GitHub answered %s.", r.code) }
             JSONObject(r.body.string())
         }
         val version = json.getString("tag_name").removePrefix("v")
@@ -93,7 +93,7 @@ object Updater {
         val apk = File(dir, "balatro-royale-${r.version}.apk")
         val req = Request.Builder().url(r.apkUrl).header("User-Agent", "BalatroRoyale/${currentVersion(ctx)}").build()
         http.newCall(req).execute().use { resp ->
-            check(resp.isSuccessful) { "Download failed (${resp.code})." }
+            check(resp.isSuccessful) { t("Download failed (%s).", resp.code) }
             val body = resp.body
             val total = body.contentLength().takeIf { it > 0 } ?: r.apkSize
             body.byteStream().use { input ->
@@ -116,7 +116,7 @@ object Updater {
         }
         @Suppress("DEPRECATION")
         val info = ctx.packageManager.getPackageArchiveInfo(apk.path, 0)
-        check(info != null && info.packageName == ctx.packageName) { "That download isn't a Balatro Royale update." }
+        check(info != null && info.packageName == ctx.packageName) { t("That download isn't a Balatro Royale update.") }
         apk
     }
 
@@ -183,10 +183,9 @@ object Updater {
                     Log.w(TAG, "install failed: $status $msg")
                     if (status != PackageInstaller.STATUS_FAILURE_ABORTED) setError(ctx, when (status) {
                         PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                            "Android refused the update because it isn't signed with the same key as this app. " +
-                                "Download it from GitHub instead."
-                        PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough free space for the update."
-                        else -> msg ?: "The update didn't install."
+                            t("Android refused the update because it isn't signed with the same key as this app. Download it from GitHub instead.")
+                        PackageInstaller.STATUS_FAILURE_STORAGE -> t("Not enough free space for the update.")
+                        else -> msg ?: t("The update didn't install.")
                     })
                 }
             }

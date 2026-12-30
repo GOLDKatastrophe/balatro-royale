@@ -72,7 +72,7 @@ object Ui {
     fun Context.surface(): Drawable = rounded(SURFACE, 18f, 1, SURFACE_LINE)
 
     fun Context.primaryButton(text: String, onClick: () -> Unit) = TextView(this).apply {
-        this.text = text
+        this.text = t(text)
         setTextColor(ON_GOLD)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -95,7 +95,7 @@ object Ui {
      */
     fun Context.field(hint: String, password: Boolean = false, numeric: Boolean = false) =
         android.widget.EditText(this).apply {
-            this.hint = hint
+            this.hint = t(hint)
             setTextColor(TEXT)
             setHintTextColor(TEXT_FAINT)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
@@ -123,7 +123,7 @@ object Ui {
         }
 
     fun Context.secondaryButton(text: String, color: Int = TEXT, onClick: () -> Unit) = TextView(this).apply {
-        this.text = text
+        this.text = t(text)
         setTextColor(color)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -151,7 +151,7 @@ object Ui {
         onClick: (() -> Unit)?,
     ): Pair<LinearLayout, TextView> {
         val valueView = TextView(this).apply {
-            text = value ?: ""
+            text = value?.let { t(it) } ?: ""
             setTextColor(TEXT_DIM)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -160,13 +160,13 @@ object Ui {
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(TextView(context).apply {
-                text = title
+                text = t(title)
                 setTextColor(titleColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             })
             if (detail != null) addView(TextView(context).apply {
-                text = detail
+                text = t(detail)
                 setTextColor(TEXT_FAINT)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 maxLines = 3
@@ -204,7 +204,7 @@ object Ui {
             setPadding(dp(14), 0, dp(14), dp(6))
             addView(View(context).apply { background = rounded(accent, 3f) }, LinearLayout.LayoutParams(dp(4), dp(16)))
             addView(TextView(context).apply {
-                text = title.uppercase()
+                text = t(title).uppercase()
                 setTextColor(TEXT_DIM)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -216,12 +216,12 @@ object Ui {
 
     fun Context.text(t: String, sp: Float, color: Int = TEXT, bold: Boolean = false, center: Boolean = true) =
         TextView(this).apply {
-            text = t
+            text = Strings.t(t)
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
             if (bold) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             if (center) gravity = Gravity.CENTER
         }
 
-    fun onOff(on: Boolean) = if (on) "On" else "Off"
+    fun onOff(on: Boolean) = t(if (on) "On" else "Off")
 }

@@ -240,7 +240,7 @@ class CompanionPanel(private val activity: Activity) {
             dim?.let { if (it.visibility == View.VISIBLE) { it.animate().cancel(); it.visibility = View.GONE; swirl?.paused = false } }
         }
         private var quitArmed = false
-        private val disarm = Runnable { quitArmed = false; quitButton.text = "Quit to launcher" }
+        private val disarm = Runnable { quitArmed = false; quitButton.text = Strings.t("Quit to launcher") }
 
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)
@@ -296,7 +296,7 @@ class CompanionPanel(private val activity: Activity) {
             quitButton = c.secondaryButton("Quit to launcher", Ui.RED) { quit() }
             val syncButton = c.secondaryButton("Sync now", Ui.BLUE) {
                 SyncReceiver.requestPush(activity, 0, true)
-                note = "Syncing with Steam Cloud…"
+                note = Strings.t("Syncing with Steam Cloud…")
                 render()
             }
             cloudStatus = text("", 12f, Ui.TEXT_DIM).apply {
@@ -373,7 +373,7 @@ class CompanionPanel(private val activity: Activity) {
             }
             val menuButton = c.secondaryButton("\u22EF", Ui.TEXT) { showMenu(menu.visibility != View.VISIBLE) }.apply {
                 isFocusable = false
-                contentDescription = "Menu"
+                contentDescription = Strings.t("Menu")
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 setPadding(0, 0, 0, 0)
             }
@@ -479,7 +479,7 @@ class CompanionPanel(private val activity: Activity) {
         private fun renderGfx() {
             fun set(key: String, label: String, on: Boolean) {
                 val b = gfxButtons[key] ?: return
-                b.text = "$label: ${Ui.onOff(on)}"
+                b.text = "${Strings.t(label)}: ${Ui.onOff(on)}"
                 b.setTextColor(if (on) Ui.GOLD else Ui.TEXT_DIM)
             }
             set("shadows", "Shadows", gfx.shadows)
@@ -488,8 +488,8 @@ class CompanionPanel(private val activity: Activity) {
             set("simple", "Simple shader", gfx.simple)
             set("contrast", "High contrast", gfx.contrast)
             set("motion", "Reduced motion", gfx.motion)
-            gfxButtons["crt"]?.text = if (gfx.crt <= 0) "CRT Off" else "CRT ${gfx.crt}"
-            gfxButtons["shake"]?.text = if (gfx.shake <= 0) "Shake Off" else "Shake ${gfx.shake}"
+            gfxButtons["crt"]?.text = if (gfx.crt <= 0) Strings.t("CRT Off") else "CRT ${gfx.crt}"
+            gfxButtons["shake"]?.text = if (gfx.shake <= 0) Strings.t("Shake Off") else "${Strings.t("Shake")} ${gfx.shake}"
             crt?.strength = gfx.crt / 100f
         }
 
@@ -501,13 +501,13 @@ class CompanionPanel(private val activity: Activity) {
             val list = speeds()
             val next = list.firstOrNull { it > cur + 1e-6 } ?: list.first()
             send("speed", speedLabel(next))
-            speedButton.text = "Speed ${speedLabel(next)}×"
+            speedButton.text = Strings.t("Speed %s×", speedLabel(next))
         }
 
         private fun quit() {
             if (!quitArmed) {
                 quitArmed = true
-                quitButton.text = "Tap again"
+                quitButton.text = Strings.t("Tap again")
                 main.postDelayed(disarm, 3000)
                 return
             }
@@ -520,16 +520,16 @@ class CompanionPanel(private val activity: Activity) {
             val snap = lastSnapshot
             // Follow the game's own CRT slider (Settings > Graphics, 0-100).
             if (snap != null && snap.has("crt")) crt?.strength = (snap.optDouble("crt", 70.0) / 100.0).toFloat()
-            speedButton.text = "Speed ${speedLabel(snap?.optDouble("speed", 1.0) ?: 1.0)}×"
+            speedButton.text = Strings.t("Speed %s×", speedLabel(snap?.optDouble("speed", 1.0) ?: 1.0))
             val last = SyncStatus.lastOk(activity)
             val now = System.currentTimeMillis()
             val cloud = note ?: Mods.cloudNote(activity) ?: when {
-                last <= 0 -> "Steam Cloud: not synced yet"
-                now - last < DateUtils.MINUTE_IN_MILLIS -> "Steam Cloud: synced just now"
-                else -> "Steam Cloud: synced " + DateUtils.getRelativeTimeSpanString(last, now, DateUtils.MINUTE_IN_MILLIS)
+                last <= 0 -> Strings.t("Steam Cloud: not synced yet")
+                now - last < DateUtils.MINUTE_IN_MILLIS -> Strings.t("Steam Cloud: synced just now")
+                else -> Strings.t("Steam Cloud: synced %s", Strings.ago(last))
             }
             cloudStatus.text = cloud
-            cloudStatus.setTextColor(if (cloud.contains("unreachable")) Ui.RED else Ui.TEXT_DIM)
+            cloudStatus.setTextColor(if (cloud.contains("unreachable") || cloud.contains("无法连接")) Ui.RED else Ui.TEXT_DIM)
             header.removeAllViews(); leftCol.removeAllViews(); rightCol.removeAllViews()
             val idle = snap == null || snap.optString("stage") != "run"
             // Idle: the message in the middle of the screen; in a run the
@@ -582,7 +582,7 @@ class CompanionPanel(private val activity: Activity) {
                 voucherRow.addView(pill(c, name))
             }
             // One "+N more" pill kept across renders: its count is only set when it changes.
-            if (shown.isNotEmpty()) voucherRow.addView(morePill ?: pill(c, "+0 more").also { morePill = it })
+            if (shown.isNotEmpty()) voucherRow.addView(morePill ?: pill(c, Strings.t("+%s more", 0)).also { morePill = it })
             voucherRow.more = morePill.takeIf { shown.isNotEmpty() }
             voucherRow.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
         }
@@ -659,7 +659,7 @@ class CompanionPanel(private val activity: Activity) {
             header.addView(text("Balatro Royale", 26f, Ui.GOLD, bold = true).apply { gravity = Gravity.CENTER })
             val msg = when {
                 snap == null -> "Waiting for the game…"
-                snap.optString("stage") == "error" -> "Run info unavailable: ${snap.optString("error")}"
+                snap.optString("stage") == "error" -> Strings.t("Run info unavailable: %s", snap.optString("error"))
                 else -> "Start or continue a run on the main screen.\nRun info shows up here."
             }
             header.addView(text(msg, 14f, Ui.TEXT_DIM).apply {
@@ -768,7 +768,7 @@ class CompanionPanel(private val activity: Activity) {
                         ForegroundColorSpan(editionColor(edition)), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 if (card.optBoolean("debuffed")) {
-                    name.append("  Debuffed", ForegroundColorSpan(Ui.RED), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    name.append("  " + Strings.t("Debuffed"), ForegroundColorSpan(Ui.RED), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 // Name and description on the same line: the bold name already
                 // sets it apart, and the card stays short.
@@ -792,7 +792,9 @@ class CompanionPanel(private val activity: Activity) {
             val tile = if (open <= 0) null else text("+$open", 13f, (edge ?: Ui.TEXT) and 0x80FFFFFF.toInt(), bold = true).apply {
                 gravity = Gravity.CENTER
                 minHeight = c.dp(30)
-                contentDescription = "$open open ${if (edge == null) "joker" else "consumable"} slot" + if (open > 1) "s" else ""
+                val slotName = if (edge == null) Strings.t("joker") else Strings.t("consumable")
+                contentDescription = if (open > 1) Strings.t("%s open %s slots", open, slotName)
+                    else Strings.t("%s open %s slot", open, slotName)
                 background = GradientDrawable().apply {
                     cornerRadius = c.dp(8).toFloat()
                     setStroke(c.dp(1), (edge ?: Ui.TEXT) and 0x55FFFFFF, c.dp(4).toFloat(), c.dp(3).toFloat())
@@ -852,7 +854,7 @@ class CompanionPanel(private val activity: Activity) {
         }
 
         private fun text(t: String, sp: Float, color: Int, bold: Boolean = false) = TextView(ui).apply {
-            text = t
+            text = Strings.t(t)
             setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * fill)
             if (bold) typeface = Typeface.DEFAULT_BOLD
@@ -889,7 +891,7 @@ class CompanionPanel(private val activity: Activity) {
 
         init {
             val left = SUITS.sumOf { (k, _, _) -> (2..14).sumOf { n(k, it) } }
-            contentDescription = "Draw pile: $left cards"
+            contentDescription = Strings.t("Draw pile: %s cards", left)
         }
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -1042,7 +1044,7 @@ class CompanionPanel(private val activity: Activity) {
                 cut++
                 flow(widthMeasureSpec, items.dropLast(cut) + m)
             }
-            moreLabel = "+$cut more"
+            moreLabel = Strings.t("+%s more", cut)
         }
 
         private fun flow(widthMeasureSpec: Int, items: List<View>) {

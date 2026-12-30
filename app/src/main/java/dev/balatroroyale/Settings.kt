@@ -16,6 +16,10 @@ class Settings(context: Context) {
 
     var startDirectly by bool("start_directly", false)
     var skipIntro by bool("skip_intro", true)
+    /** Launcher UI language: "" = follow the device, "en", "zh_CN". */
+    var launcherLanguage: String
+        get() = prefs.getString("launcher_language", "") ?: ""
+        set(v) { prefs.edit().putString("launcher_language", v).apply() }
     var bPausesGame by bool("b_pause", true)
     var syncToasts by bool("sync_toasts", true)
     var cap60 by bool("cap_60", false)

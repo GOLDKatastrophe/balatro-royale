@@ -14,6 +14,7 @@ import `in`.dragonbra.javasteam.steam.handlers.steamapps.PICSRequest
 import `in`.dragonbra.javasteam.steam.handlers.steamapps.SteamApps
 import `in`.dragonbra.javasteam.types.KeyValue
 import android.util.Log
+import dev.balatroroyale.t
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
@@ -45,7 +46,7 @@ object SteamDownload {
         val client = SteamSession.requireClient()
         val licenses = SteamSession.awaitLicenses()
 
-        onProgress(-1f, "Finding the game on Steam…")
+        onProgress(-1f, t("Finding the game on Steam…"))
         val depots = gameDepots(client.getHandler(SteamApps::class.java)!!)
         Log.i(TAG, "downloading depots $depots")
 
@@ -55,7 +56,7 @@ object SteamDownload {
         val listener = object : IDownloadListener {
             override fun onStatusUpdate(message: String) = onProgress(-1f, message)
             override fun onChunkCompleted(depotId: Int, depotPercentComplete: Float, compressedBytes: Long, uncompressedBytes: Long) =
-                onProgress(depotPercentComplete, "Downloading")
+                onProgress(depotPercentComplete, t("Downloading"))
             override fun onDownloadFailed(item: DownloadItem, error: Throwable) {
                 failure = error
             }
@@ -84,8 +85,8 @@ object SteamDownload {
 
             val found = dir.walkTopDown().firstOrNull { it.isFile && it.name.equals("Balatro.exe", true) }
                 ?: dir.walkTopDown().firstOrNull { it.isFile && it.name.equals("Balatro.love", true) }
-                ?: throw SteamException("The download finished but contained no Balatro.exe")
-            onProgress(1f, "Installing")
+                ?: throw SteamException(t("The download finished but contained no Balatro.exe"))
+            onProgress(1f, t("Installing"))
             GameInstaller.installFromFile(ctx, found)
         } catch (e: CancellationException) {
             throw e // the player pressed Cancel; not a Steam refusal
@@ -98,8 +99,8 @@ object SteamDownload {
             val msg = e.message.orEmpty()
             throw SteamException(
                 if ("not available from this account" in msg || "decryption key" in msg.lowercase())
-                    "Steam refused the download. Does this account own Balatro?"
-                else "The download failed: ${msg.ifBlank { e.javaClass.simpleName }}",
+                    t("Steam refused the download. Does this account own Balatro?")
+                else t("The download failed: %s", msg.ifBlank { e.javaClass.simpleName }),
                 cause = e,
             )
         } finally {
@@ -120,7 +121,7 @@ object SteamDownload {
         val request = PICSRequest(appId).apply { tokens.appTokens[appId]?.let { accessToken = it } }
         val info = apps.picsGetProductInfo(request).await()
             .results.firstNotNullOfOrNull { it.apps[appId] }
-            ?: throw SteamException("Steam sent no information about Balatro")
+            ?: throw SteamException(t("Steam sent no information about Balatro"))
         val depots = info.keyValues["depots"]
         val ids = depots.children.mapNotNull { d ->
             val id = d.name?.toIntOrNull() ?: return@mapNotNull null
@@ -132,7 +133,7 @@ object SteamDownload {
             if (lang.isNotBlank() && lang != "english") return@mapNotNull null
             id
         }
-        if (ids.isEmpty()) throw SteamException("Steam lists no Windows download for Balatro")
+        if (ids.isEmpty()) throw SteamException(t("Steam lists no Windows download for Balatro"))
         return ids
     }
 }

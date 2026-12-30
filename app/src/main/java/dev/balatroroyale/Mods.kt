@@ -54,8 +54,8 @@ object Mods {
         !active(ctx) -> null
         else -> when (cloudMode(ctx)) {
             CLOUD_SYNC -> null
-            CLOUD_SKIP_3 -> "Profile 3 isn't synced while mods are on"
-            else -> "Steam Cloud is paused while mods are on"
+            CLOUD_SKIP_3 -> t("Profile 3 isn't synced while mods are on")
+            else -> t("Steam Cloud is paused while mods are on")
         }
     }
 
@@ -83,7 +83,7 @@ object Mods {
      */
     fun restoreSnapshot(ctx: Context) {
         val dir = snapshotDir(ctx)
-        check(File(dir, ".done").isFile) { "There's no copy of your saves from before mods." }
+        check(File(dir, ".done").isFile) { t("There's no copy of your saves from before mods.") }
         SaveTools.keepSafetyCopy(ctx, "before-going-back-from-mods")
         val saves = Game.saveDir(ctx)
         for (p in 1..3) {
@@ -105,7 +105,7 @@ object Mods {
 
     fun remove(ctx: Context, name: String) {
         val f = File(dir(ctx), name)
-        require(f.canonicalFile.parentFile == dir(ctx).canonicalFile) { "Not a mod: $name" }
+        require(f.canonicalFile.parentFile == dir(ctx).canonicalFile) { t("Not a mod: %s", name) }
         f.deleteRecursively()
     }
 
@@ -122,12 +122,12 @@ object Mods {
                 generateSequence { zip.nextEntry }.forEach { names += it.name }
             }
         }
-        require(names.isNotEmpty()) { "That zip is empty." }
+        require(names.isNotEmpty()) { t("That zip is empty.") }
         val tops = names.map { it.trimStart('/').substringBefore('/') }.toSet()
         val single = tops.size == 1 && names.all { it.trimStart('/').contains('/') }
         val folder = if (single) tops.first() else zipName
         val strip = if (single) "$folder/" else ""
-        require(folder != LOVELY_DIR && folder.isNotBlank() && !folder.startsWith(".")) { "That zip can't be used as a mod." }
+        require(folder != LOVELY_DIR && folder.isNotBlank() && !folder.startsWith(".")) { t("That zip can't be used as a mod.") }
 
         val mods = dir(ctx).apply { mkdirs() }
         val target = File(mods, folder)
@@ -141,7 +141,7 @@ object Mods {
                         if (rel.isEmpty()) continue
                         val out = File(tmp, rel)
                         // No entries outside the mod's folder.
-                        require(out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)) { "That zip has unsafe paths." }
+                        require(out.canonicalPath.startsWith(tmp.canonicalPath + File.separator)) { t("That zip has unsafe paths.") }
                         if (e.isDirectory) out.mkdirs()
                         else {
                             out.parentFile?.mkdirs()
@@ -151,7 +151,7 @@ object Mods {
                 }
             }
             target.deleteRecursively()
-            check(tmp.renameTo(target)) { "Couldn't move the mod into place." }
+            check(tmp.renameTo(target)) { t("Couldn't move the mod into place.") }
         } finally {
             tmp.deleteRecursively()
         }

@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
  */
 object GamePatch {
     /** Bump when PATCH_LUA changes; installed copies are re-patched on launch. */
-    private const val PATCH_ID = "-- balatro-royale patch 24"
+    private const val PATCH_ID = "-- balatro-royale patch 25"
     private const val PATCH_FILE = "balatro_royale_patch.lua"
 
     /** Appended to main.lua: the patch's hook for wrapping game classes. */
@@ -433,6 +433,11 @@ if love.system.getOS() == 'Android' then
     local a = math.max(0, math.min(1, age / 0.25, (life - age) / 0.5))
     local w, h = love.graphics.getDimensions()
     local font = (G and G.LANG and G.LANG.font and G.LANG.font.FONT) or love.graphics.getFont()
+    -- Localized (non-ASCII) notes need a CJK-capable font even when the game
+    -- itself is in English (its pixel font has no Chinese glyphs).
+    if toast.text:find('[\128-\255]') and G and G.FONTS and G.FONTS[2] and G.FONTS[2].FONT then
+      font = G.FONTS[2].FONT
+    end
     local th = h * 0.03
     local scale = th / font:getHeight()
     local pad = th * 0.45

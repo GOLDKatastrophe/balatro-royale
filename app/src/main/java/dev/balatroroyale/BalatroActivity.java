@@ -68,6 +68,7 @@ public class BalatroActivity extends GameActivity {
         }
         ensureSaveParentDir();
         booted = true;
+        Strings.INSTANCE.init(this);
         Settings settings = new Settings(this);
         if (settings.getMods() && Mods.INSTANCE.getSupported()) {
             // Lovely starts with the first Lua state only when this is set,

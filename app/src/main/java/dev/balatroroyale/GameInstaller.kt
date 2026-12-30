@@ -32,7 +32,7 @@ object GameInstaller {
     suspend fun installFromUri(ctx: Context, uri: Uri): Unit = withContext(Dispatchers.IO) {
         val tmp = File(ctx.cacheDir, "import.bin")
         try {
-            (ctx.contentResolver.openInputStream(uri) ?: throw IOException("Could not open the selected file"))
+            (ctx.contentResolver.openInputStream(uri) ?: throw IOException(t("Could not open the selected file")))
                 .use { input -> tmp.outputStream().use { input.copyTo(it, 1 shl 16) } }
             installFromFile(ctx, tmp)
         } finally {
@@ -45,7 +45,7 @@ object GameInstaller {
         val staging = File(dest.parentFile, "$GAME_STAGING")
         try {
             val prefix = zipPrefixLength(src)
-                ?: throw NotBalatroException("That file is not Balatro (no game archive inside).")
+                ?: throw NotBalatroException(t("That file is not Balatro (no game archive inside)."))
             src.inputStream().use { input ->
                 input.skipFully(prefix)
                 staging.outputStream().use { input.copyTo(it, 1 shl 16) }
@@ -55,7 +55,7 @@ object GameInstaller {
                 if (zip.getEntry("main.lua") == null) {
                     val nested = zip.entries().asSequence()
                         .firstOrNull { it.name.endsWith("Contents/Resources/Balatro.love") }
-                        ?: throw NotBalatroException("No main.lua or Balatro.love inside that file.")
+                        ?: throw NotBalatroException(t("No main.lua or Balatro.love inside that file."))
                     val inner = File(ctx.cacheDir, "nested.love")
                     zip.getInputStream(nested).use { i -> inner.outputStream().use { i.copyTo(it, 1 shl 16) } }
                     try {
@@ -65,7 +65,7 @@ object GameInstaller {
                     }
                 }
                 if (zip.getEntry("version.jkr") == null) {
-                    throw NotBalatroException("That LÖVE game is not Balatro (no version.jkr).")
+                    throw NotBalatroException(t("That LÖVE game is not Balatro (no version.jkr)."))
                 }
             }
 
@@ -143,7 +143,7 @@ object GameInstaller {
         while (left > 0) {
             val s = skip(left)
             if (s > 0) left -= s
-            else if (read() == -1) throw IOException("Unexpected end of file") else left--
+            else if (read() == -1) throw IOException(t("Unexpected end of file")) else left--
         }
     }
 }
