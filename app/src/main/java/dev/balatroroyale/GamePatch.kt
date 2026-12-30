@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
  */
 object GamePatch {
     /** Bump when PATCH_LUA changes; installed copies are re-patched on launch. */
-    private const val PATCH_ID = "-- balatro-royale patch 24"
+    private const val PATCH_ID = "-- balatro-royale patch 25"
     private const val PATCH_FILE = "balatro_royale_patch.lua"
 
     /** Appended to main.lua: the patch's hook for wrapping game classes. */
@@ -679,6 +679,52 @@ function balatro_royale_after_main()
 end
 """.trimStart()
 
+    /** GLES-only: default precision for unqualified locals, matching the highp uniforms. */
+    private const val GLES_PRECISION =
+        "\n#ifdef GL_ES\n\tprecision MY_HIGHP_OR_MEDIUMP float;\n#endif"
+
+    /** The shaders that share the MY_HIGHP_OR_MEDIUMP header and colour effect() signature. */
+    private val HIGHP_SHADERS = listOf(
+        "background", "booster", "debuff", "dissolve", "flame", "flash", "foil", "holo",
+        "hologram", "negative", "negative_shine", "played", "polychrome", "splash", "voucher",
+    )
+
+    private val SHADER_FIXES: Map<String, List<Pair<String, String>>> =
+        buildMap<String, List<Pair<String, String>>> {
+            val colourEffect =
+                "vec4 effect( vec4 colour, Image texture, vec2 texture_coords, vec2 screen_coords )" to
+                    "mediump vec4 effect( mediump vec4 colour, Image texture, mediump vec2 texture_coords, mediump vec2 screen_coords )"
+            for (name in HIGHP_SHADERS) {
+                put("resources/shaders/$name.fs", listOf(
+                    "#define MY_HIGHP_OR_MEDIUMP highp" to "#define MY_HIGHP_OR_MEDIUMP highp$GLES_PRECISION",
+                    "#define MY_HIGHP_OR_MEDIUMP mediump" to "#define MY_HIGHP_OR_MEDIUMP mediump$GLES_PRECISION",
+                    colourEffect,
+                ))
+            }
+            put("resources/shaders/CRT.fs", listOf(
+                "#define MY_HIGHP_OR_MEDIUMP highp" to "#define MY_HIGHP_OR_MEDIUMP highp$GLES_PRECISION",
+                "#define MY_HIGHP_OR_MEDIUMP mediump" to "#define MY_HIGHP_OR_MEDIUMP mediump$GLES_PRECISION",
+                "vec4 effect(vec4 color, Image tex, vec2 tc, vec2 pc)" to
+                    "mediump vec4 effect(mediump vec4 color, Image tex, mediump vec2 tc, mediump vec2 pc)",
+            ))
+            put("resources/shaders/gold_seal.fs", listOf(
+                "vec4 effect( vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords )" to
+                    "#ifdef GL_ES\n" +
+                    "\t#if defined(VERTEX) || __VERSION__ > 100 || defined(GL_FRAGMENT_PRECISION_HIGH)\n" +
+                    "\t\tprecision highp float;\n" +
+                    "\t#endif\n" +
+                    "#endif\n" +
+                    "mediump vec4 effect( mediump vec4 color, Image texture, mediump vec2 texture_coords, mediump vec2 screen_coords )",
+            ))
+            for (name in listOf("skew", "vortex")) {
+                put("resources/shaders/$name.fs", listOf(
+                    "vec4 position( mat4 transform_projection, vec4 vertex_position )" to
+                        "#ifdef GL_ES\n\tprecision highp float;\n#endif\n" +
+                        "vec4 position( mat4 transform_projection, vec4 vertex_position )",
+                ))
+            }
+        }
+
     /**
      * Small source fixes, applied as exact text replacements so a game update
      * that changes the code simply leaves them out.
@@ -692,8 +738,21 @@ end
      * profile (synced from Steam Cloud) has already played.
      *
      * UI_definitions.lua: Game Speed gains 8x and 16x.
+     *
+     * resources/shaders: LÖVE prepends "precision mediump float;" to GLES
+     * shaders (wrap_GraphicsShader.lua), so every local a shader leaves
+     * unqualified runs in mediump on Android while desktop OpenGL runs it in
+     * full float. The shaders mark their uniforms highp through
+     * MY_HIGHP_OR_MEDIUMP; flame.fs works with values around ±5000 and sums
+     * them in a loop, so in half floats it jumped in blocks and flickered.
+     * The card, dissolve and flash shaders have the same unqualified locals
+     * and quietly ran at lower precision than on desktop. Raise the GLES
+     * default precision to match the uniforms (guarded by #ifdef GL_ES so
+     * desktop GLSL is untouched) and give effect() the mediump signature
+     * LÖVE's generated prototype declares. Same fix as balatro-mobile-maker
+     * PR #35 and balatro-mobile-builder's shader patches.
      */
-    private val SOURCE_FIXES = mapOf(
+    private val SOURCE_FIXES = SHADER_FIXES + mapOf(
         "game.lua" to listOf(
             "    self:load_profile(G.SETTINGS.profile or 1)\n" to
                 "    self:load_profile(G.SETTINGS.profile or 1)\n" +
