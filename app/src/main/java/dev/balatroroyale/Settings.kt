@@ -16,6 +16,10 @@ class Settings(context: Context) {
 
     var startDirectly by bool("start_directly", false)
     var skipIntro by bool("skip_intro", true)
+    /** Balatro language code forced at every start; empty = keep the game's own. */
+    var language: String
+        get() = prefs.getString("language", "") ?: ""
+        set(v) { prefs.edit().putString("language", v).apply() }
     var bPausesGame by bool("b_pause", true)
     var syncToasts by bool("sync_toasts", true)
     var cap60 by bool("cap_60", false)
@@ -109,6 +113,7 @@ class Settings(context: Context) {
             appendLine("-- Written by the Balatro Royale launcher. Changes here are overwritten.")
             appendLine("return {")
             appendLine("  skip_intro = $skipIntro,")
+            appendLine("  language = ${q(language)},")
             appendLine("  b_pause = $bPausesGame,")
             appendLine("  sync_toasts = $syncToasts,")
             appendLine("  cap_60 = $cap60,")
@@ -135,6 +140,25 @@ class Settings(context: Context) {
     companion object {
         private val GFX_KEYS = listOf("gfx_shadows", "gfx_smoothing", "gfx_crt", "gfx_bloom", "gfx_contrast", "gfx_motion", "gfx_shake")
         val PANEL_HANDS = listOf("Full", "Compact", "Off")
+        /** Game language codes from Balatro's own language list; "" = in-game choice. */
+        val LANGUAGES = listOf(
+            "" to "In-game",
+            "en-us" to "English",
+            "zh_CN" to "简体中文",
+            "zh_TW" to "繁體中文",
+            "ja" to "日本語",
+            "ko" to "한국어",
+            "de" to "Deutsch",
+            "es_ES" to "Español (España)",
+            "es_419" to "Español (México)",
+            "fr" to "Français",
+            "id" to "Bahasa Indonesia",
+            "it" to "Italiano",
+            "nl" to "Nederlands",
+            "pl" to "Polski",
+            "pt_BR" to "Português (Brasil)",
+            "ru" to "Русский",
+        )
         const val HANDS_FULL = 0
         const val HANDS_COMPACT = 1
         const val HANDS_OFF = 2

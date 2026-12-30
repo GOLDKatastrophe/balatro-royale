@@ -312,6 +312,11 @@ class SetupActivity : ComponentActivity() {
             { settings.syncToasts }, { settings.syncToasts = it })
         toggle("Limit to 60 Hz", "Runs the screen at 60 Hz to save battery. Off: the display's highest rate.",
             { settings.cap60 }, { settings.cap60 = it })
+        cycle("Game language",
+            "Balatro's language. In-game keeps whatever you chose in the game's own Options menu; picking one here forces it on every start.",
+            Settings.LANGUAGES.map { it.second },
+            { Settings.LANGUAGES.indexOfFirst { it.first == settings.language }.coerceAtLeast(0) },
+            { settings.language = Settings.LANGUAGES[it].first })
         cycle("Theme", "Colours here and on the second screen. OLED black: true black, for OLED screens.",
             Themes.ALL.map { it.name }, { settings.theme }, {
                 settings.theme = it

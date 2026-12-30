@@ -15,7 +15,7 @@ import java.util.zip.ZipOutputStream
  */
 object GamePatch {
     /** Bump when PATCH_LUA changes; installed copies are re-patched on launch. */
-    private const val PATCH_ID = "-- balatro-royale patch 24"
+    private const val PATCH_ID = "-- balatro-royale patch 25"
     private const val PATCH_FILE = "balatro_royale_patch.lua"
 
     /** Appended to main.lua: the patch's hook for wrapping game classes. */
@@ -30,6 +30,9 @@ $PATCH_ID
 
 -- Options from the launcher (written to the save folder before each start).
 local royale = {}
+-- The game's own quit function, saved before the Android block wraps it so
+-- poll() below can call it without the wrapper recursing.
+local raw_quit
 do
   local ok, chunk = pcall(love.filesystem.load, 'royale_config.lua')
   if ok and chunk then
@@ -167,7 +170,7 @@ if love.system.getOS() == 'Android' then
   local function poll()
     if quit_at and love.timer.getTime() >= quit_at then
       quit_at = nil
-      if G.FUNCS.quit then G.FUNCS.quit() else love.event.quit() end
+      if raw_quit then raw_quit() else love.event.quit() end
     end
     if not udp then return end
     for _ = 1, 8 do
@@ -536,6 +539,12 @@ end
 -- profile that has already played rounds as past it.
 function balatro_royale_after_profile()
   local s = G.SETTINGS
+  -- "Game language" in the launcher: empty means keep whatever the game's own
+  -- Options menu last chose. Applied here, before start_up calls set_language().
+  if type(royale.language) == 'string' and royale.language ~= '' and s.language ~= royale.language then
+    s.language = royale.language
+    if G.save_settings then G:save_settings() end
+  end
   -- "Limit to 60 Hz": the app also asks Android for a 60 Hz display mode,
   -- but some devices (the AYN Thor among them) keep the panel at 120 Hz
   -- regardless. Balatro's own frame limiter makes the cap hold either way.
@@ -594,6 +603,34 @@ end
 
 -- Called at the end of main.lua, once every game class exists.
 function balatro_royale_after_main()
+  -- Settings changed in the game's own Options menu (language, volume, ...)
+  -- are queued like any save; on Android the game's 30 s timer can hold them
+  -- a long time, and quitting before it fires lost them. Flush queued settings
+  -- on the next frame instead, and make every quit path wait half a second so
+  -- the save thread can write before the app ends the process.
+  if Game.save_settings then
+    local save_settings = Game.save_settings
+    Game.save_settings = function(self, ...)
+      local r = save_settings(self, ...)
+      if G and G.FILE_HANDLER then G.FILE_HANDLER.force = true end
+      return r
+    end
+  end
+  if love.system.getOS() == 'Android' and balatro_royale_quit then
+    if G.FUNCS and G.FUNCS.quit then
+      raw_quit = G.FUNCS.quit
+      G.FUNCS.quit = function(e) balatro_royale_quit() end
+    end
+    if G.FUNCS and G.FUNCS.change_lang then
+      local change_lang = G.FUNCS.change_lang
+      G.FUNCS.change_lang = function(e, ...)
+        local r = change_lang(e, ...)
+        if G and G.save_settings then G:save_settings() end
+        return r
+      end
+    end
+  end
+
   -- Android may end a backgrounded app at any time (or the player swipes it
   -- away in the app switcher), and the game loop is frozen while in the
   -- background, so write pending saves the moment the game loses focus.
